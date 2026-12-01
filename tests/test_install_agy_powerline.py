@@ -192,10 +192,11 @@ class InstallAgyPowerlineTests(unittest.TestCase):
     def test_skip_upstream_syncs_and_protects_custom_config(self) -> None:
         self.powerline_dir.mkdir(parents=True)
         self.runtime_target.write_text(SAMPLE_RUNTIME, encoding="utf-8")
+        mock_node = Path("/mock/bin/node")
 
         with (
             mock.patch.object(
-                install_agy_powerline, "resolve_node_binary", return_value=Path("/mock/bin/node")
+                install_agy_powerline, "resolve_node_binary", return_value=mock_node
             ),
             mock.patch("sys.stdout", io.StringIO()),
         ):
@@ -212,7 +213,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
             widget_ids,
         )
         exec_widget = next(w for w in loaded["widgets"] if w["id"] == "exec")
-        self.assertIn("/mock/bin/node", exec_widget["cmd"])
+        self.assertIn(str(mock_node), exec_widget["cmd"])
         self.assertIn(str(self.tps_target), exec_widget["cmd"])
 
         # Custom config triggers CONFLICT unless --force is passed.
