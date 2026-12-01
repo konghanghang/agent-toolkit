@@ -1670,8 +1670,9 @@ class AgyInstallTest(unittest.TestCase):
         self.agy_home = self.temp / "gemini-config"
         self.agy_mcp = self.agy_home / "mcp_config.json"
         self.agy_hooks = self.agy_home / "hooks.json"
-        self.agy_hud_runtime = self.temp / "agy-hud-runtime"
-        self.agy_hud_config = self.temp / "antigravity-cli" / "agy-hud.config.json"
+        self.agy_powerline_dir = self.temp / "agy-powerline"
+        self.agy_powerline_runtime = self.agy_powerline_dir / "statusline.js"
+        self.agy_powerline_tps = self.agy_powerline_dir / "tps.js"
         self.codex_skills = self.temp / "agents-skills"
         self.grok_hooks = self.temp / "grok-hooks" / "grokbot-notify.json"
         self.hook_target = self.temp / "local-hooks" / "notify_grokbot.py"
@@ -1682,8 +1683,9 @@ class AgyInstallTest(unittest.TestCase):
             AGY_HOME=self.agy_home,
             AGY_MCP_CONFIG=self.agy_mcp,
             AGY_HOOKS_CONFIG=self.agy_hooks,
-            AGY_HUD_RUNTIME_DIR=self.agy_hud_runtime,
-            AGY_HUD_CONFIG_TARGET=self.agy_hud_config,
+            AGY_POWERLINE_DIR=self.agy_powerline_dir,
+            AGY_POWERLINE_RUNTIME=self.agy_powerline_runtime,
+            AGY_POWERLINE_TPS_TARGET=self.agy_powerline_tps,
             GROK_HOOKS_CONFIG=self.grok_hooks,
             GROKBOT_HOOK_TARGET=self.hook_target,
             CODEX_SKILLS_TARGET=self.codex_skills,
@@ -1812,41 +1814,42 @@ class AgyInstallTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "missing required fields"):
                 install.available_agy_agents()
 
-    def test_agy_hud_config_managed_only_when_runtime_installed(self) -> None:
+    def test_agy_powerline_tps_managed_only_when_runtime_installed(self) -> None:
         args = install.parse_args(["--agy-only", "--profile", "general"])
         specs_without = install.plan_installs(args)
-        self.assertFalse(any(s.label == "AGY HUD config" for s in specs_without))
+        self.assertFalse(any(s.label == "AGY Powerline TPS script" for s in specs_without))
 
-        self.agy_hud_runtime.mkdir(parents=True)
+        self.agy_powerline_dir.mkdir(parents=True)
+        self.agy_powerline_runtime.write_text("// runtime\n", encoding="utf-8")
         specs_with = install.plan_installs(args)
-        hud_spec = next((s for s in specs_with if s.label == "AGY HUD config"), None)
-        self.assertIsNotNone(hud_spec)
-        assert hud_spec is not None
-        self.assertEqual(install.AGY_HUD_SOURCE / "config.json", hud_spec.source)
-        self.assertEqual(self.agy_hud_config, hud_spec.target)
-        self.assertEqual(install.FILE_LINK_STRATEGY, hud_spec.strategy)
+        tps_spec = next((s for s in specs_with if s.label == "AGY Powerline TPS script"), None)
+        self.assertIsNotNone(tps_spec)
+        assert tps_spec is not None
+        self.assertEqual(install.AGY_POWERLINE_SOURCE / "tps.js", tps_spec.source)
+        self.assertEqual(self.agy_powerline_tps, tps_spec.target)
+        self.assertEqual(install.FILE_LINK_STRATEGY, tps_spec.strategy)
 
-        message, ok = install.install_spec(hud_spec, install.parse_args(["--agy-only", "--dry-run"]))
+        message, ok = install.install_spec(tps_spec, install.parse_args(["--agy-only", "--dry-run"]))
         self.assertTrue(ok)
-        self.assertFalse(self.agy_hud_config.exists())
-        self.assertIn("AGY HUD config", message)
+        self.assertFalse(self.agy_powerline_tps.exists())
+        self.assertIn("AGY Powerline TPS script", message)
 
-        message, ok = install.install_spec(hud_spec, install.parse_args(["--agy-only"]))
+        message, ok = install.install_spec(tps_spec, install.parse_args(["--agy-only"]))
         self.assertTrue(ok)
-        self.assertTrue(self.agy_hud_config.exists())
+        self.assertTrue(self.agy_powerline_tps.exists())
 
         # Re-run is idempotent.
-        message, ok = install.install_spec(hud_spec, install.parse_args(["--agy-only"]))
+        message, ok = install.install_spec(tps_spec, install.parse_args(["--agy-only"]))
         self.assertTrue(ok)
         self.assertIn("OK", message)
 
         # Conflicting user file is never overwritten.
-        self.agy_hud_config.unlink()
-        self.agy_hud_config.write_text('{"display":{"showSpeed":false}}\n', encoding="utf-8")
-        message, ok = install.install_spec(hud_spec, install.parse_args(["--agy-only"]))
+        self.agy_powerline_tps.unlink()
+        self.agy_powerline_tps.write_text("// custom tps\n", encoding="utf-8")
+        message, ok = install.install_spec(tps_spec, install.parse_args(["--agy-only"]))
         self.assertFalse(ok)
         self.assertIn("CONFLICT", message)
-        self.assertIn('"showSpeed":false', self.agy_hud_config.read_text(encoding="utf-8"))
+        self.assertIn("// custom tps", self.agy_powerline_tps.read_text(encoding="utf-8"))
 
     def test_grokbot_hooks_skipped_on_windows_and_scoped_by_platform_on_posix(self) -> None:
         with mock.patch.object(install, "is_windows", return_value=True):

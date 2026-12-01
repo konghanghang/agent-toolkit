@@ -1,0 +1,91 @@
+{
+  "$schema": "https://agy-powerline.com/schema/v1.json",
+  "theme": "dark-aurora",
+  "emojis": true,
+  "ascii": false,
+  "color": "auto",
+  "layout": "classic",
+  "language": "en",
+  "pacing": true,
+  "minimalist": false,
+  "rowGap": false,
+  "alignment": "left",
+  "overflow": "fit",
+  "log": true,
+  "resetFormat": "countdown",
+  "quotaMode": "remaining",
+  "zeroFiveHourWhenWeeklyEmpty": false,
+  "clock": {
+    "hour12": null,
+    "timeZone": "",
+    "locale": ""
+  },
+  "thresholds": {
+    "quotaWarn": 30,
+    "quotaCrit": 10,
+    "contextWarn": 70,
+    "contextCrit": 90,
+    "blink": false
+  },
+  "powerline": {
+    "enabled": true,
+    "separators": [
+      "E0B4"
+    ],
+    "separatorInvert": [
+      false
+    ],
+    "startCaps": [
+      "E0B6"
+    ],
+    "endCaps": [
+      "E0B4"
+    ]
+  },
+  "widgets": [
+    {
+      "id": "model",
+      "icon": "✦",
+      "short": true
+    },
+    {
+      "id": "project",
+      "icon": "",
+      "label": ""
+    },
+    {
+      "id": "git",
+      "icon": ""
+    },
+    {
+      "id": "contextPct",
+      "icon": "",
+      "label": ""
+    },
+    {
+      "id": "fiveHourPct",
+      "icon": "",
+      "label": "",
+      "showReset": true
+    },
+    {
+      "id": "weeklyPct",
+      "icon": "",
+      "label": "",
+      "showReset": true
+    },
+    {
+      "id": "exec",
+      "cmd": "__TPS_CMD__",
+      "payload": false,
+      "interval": 2,
+      "timeout": 300,
+      "icon": ""
+    },
+    {
+      "id": "tokensToday",
+      "icon": "",
+      "label": "day"
+    }
+  ]
+}
