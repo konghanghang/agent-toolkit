@@ -109,7 +109,7 @@ python3 scripts/tapd_story.py update --spec "<SPEC_FILE>" --dry-run
 python3 scripts/tapd_story.py update --spec "<SPEC_FILE>"
 ```
 
-禁止隐式 upsert：`create` 规格不得包含 `id`，`update` 的每个条目必须包含 `id`。
+禁止隐式 upsert：`create` 规格不得包含 `id`，`update` 的每个条目必须包含 `id`；`create` 和 `update` 规格均禁止包含 `creator` 字段（由当前认证账号决定，传入会直接校验失败）。
 
 ## 标题规则
 
@@ -122,7 +122,7 @@ python3 scripts/tapd_story.py update --spec "<SPEC_FILE>"
 
 ## 需求草稿原则
 
-生成或改写 `description_html` 时，遵守 `references/html-description.md`：
+生成或改写 `description_html` 时，遵守 `references/html-description.md`（仅允许白名单 HTML 标签 `h3/p/ul/ol/li/strong/code/table/thead/tbody/tr/th/td/br/a`，严禁 `style`、`h1`/`h2`、`div`、`pre` 或直接写入 Markdown 原文）：
 
 - 正文以最短但足够理解和判断完成为准，不固定章节数量，不为凑模板创建空章
 - 普通单需求以 `需求说明` 为核心；`背景`、`影响范围`、`验收标准` 仅在能够补充必要信息时添加

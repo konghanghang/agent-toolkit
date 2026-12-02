@@ -114,6 +114,6 @@ gitlab result --project group/project --pipeline-id 12345
 gitlab result --project group/project --ref test
 ```
 
-单项目等待终态可加 `--wait`。批量运行时用非阻塞轮询；结果中的 `stage_summary` 汇总普通 job 与 bridge，提供任务数、状态计数及 `all_success`。bridge 还要求关联下游流水线状态为 success；任一任务列表查询失败或截断都不能据此放行。阶段成功不替代产物已发布的 CI 契约核验。
+单项目等待终态可加 `--wait`。批量运行时用非阻塞轮询；`gitlab result` 在后续部署失败时可能返回非零退出码但仍输出完整 JSON，须解析 JSON 中的 `stage_summary` 判断产物阶段是否就绪，不能仅凭进程退出码判定失败。结果中的 `stage_summary` 汇总普通 job 与 bridge，提供任务数、状态计数及 `all_success`。bridge 还要求关联下游流水线状态为 success；任一任务列表查询失败或截断都不能据此放行。阶段成功不替代产物已发布的 CI 契约核验。
 
 最终汇报项目、ref、环境、模块、实际 SHA、Pipeline ID/URL、状态、耗时和 job 计数。批量任务区分“依赖产物阶段通过”和“整条流水线最终成功”；未触发项目要列明阻塞依赖。失败列出 job 名称、stage、`failure_reason` 和 URL，`allow_failure` 的失败单列；说明 manual、超时或查询失败的未完成项。流水线成功不等于完整业务验收成功。
