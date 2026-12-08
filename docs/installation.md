@@ -249,6 +249,13 @@ Antigravity (AGY)：
 ~/.agent-toolkit/agy/config/playwright-mcp.json.template
   --安全合并--> ~/.gemini/config/mcp_config.json  # 合并 mcpServers.playwright，兼容空文件
 
+~/.agent-toolkit/agy/settings*.json
+  --安全合并--> ~/.gemini/antigravity-cli/settings.json  # general 合并 settings.json；work 额外合并 settings.work.json；保留已有字段与自定义规则
+
+~/.local/agent-toolkit/hooks/agy_sandbox_bypass.py      # 仅 macOS/Linux，Windows 自动跳过
+  → ~/.agent-toolkit/hooks/agy_sandbox_bypass.py
+  --安全合并--> ~/.gemini/config/hooks.json              # AGY（sandbox-auto-bypass.PreToolUse）
+
 ~/.agy-powerline/tps.js                           # 可选：仅本机已装 agy-powerline 时托管
   → ~/.agent-toolkit/agy/powerline/tps.js         # Windows 为受管副本
 
@@ -257,6 +264,8 @@ Antigravity (AGY)：
 ```
 
 AGY `mcp_config.json` 尚未配置 `playwright` 时写入标准 `@playwright/mcp@0.0.83` 配置；已有其他 MCP 服务原样保留；已有 `playwright` 时保留原有 `command`/`args`，只补齐并校验 `env.npm_config_cache`，值冲突或 JSON 非法时拒绝覆盖。
+
+AGY `settings.json` 采用只增不删的安全合并：保留本机已有的 `model`、`statusLine`、`trustedWorkspaces` 和自定义权限项；`{{HOME}}` 按当前机器家目录动态展开为绝对路径，`permissions.allow` 中带 `{{HOME}}` 的 `read_file(...)` 仅在本机对应目录存在时合入，`permissions.deny` 始终保留；`work` profile 额外合入工作 MCP 权限与工作目录拒绝规则。`sandbox-auto-bypass` Hook（macOS/Linux）自动为 `ssh`/`scp`/`gh` 及 Git 写/远端命令添加 `BypassSandbox: true`，避免默认沙盒先报错再重试，且仍受 `settings.json` 的 `Deny > Ask > Allow` 权限门禁约束。该 Hook 是针对上游 `antigravity-cli` 默认先试沙盒且暂无原生跳过机制的临时方案（跟踪上游 Issue：[google-antigravity/antigravity-cli#1700](https://github.com/google-antigravity/antigravity-cli/issues/1700)、[#1304](https://github.com/google-antigravity/antigravity-cli/issues/1304)）；待官方原生支持会话级沙盒失败缓存或按命令绕过沙盒后，可移除 `hooks/agy_sandbox_bypass.py`、`~/.gemini/config/hooks.json` 中的 `sandbox-auto-bypass` 条目及 `scripts/install.py` 中对应的安装逻辑。
 
 AGY 状态栏（可选，优先使用 `wassim-azi/agy-powerline`，单行紧凑布局含模型、目录、分支、上下文、5h/7d 配额及紧凑倒计时、基于 `node:sqlite` 的精确 `t/s` 与今日 token 统计）：主安装器 `scripts/install.py` 不联网下载上游组件；需要启用时在普通终端（不要在活跃的 `agy` 会话内）执行可选安装脚本：
 

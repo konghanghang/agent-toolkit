@@ -1,0 +1,49 @@
+{
+  "permissions": {
+    "allow": [
+      "command(git fetch)",
+      "command(git add)",
+      "command(git commit)",
+      "command(git switch)",
+      "command(git tag)",
+      "command(regex:^git (-C [^\\s;&|`><$]+\\s+)?(status|diff|log|show|branch|var|cat-file|rev-parse|rev-list|ls-files)(\\s+[^;&|`\\r\\n><$]+)?$)",
+      "command(npm test)",
+      "command(npm run)",
+      "command(npx vitest)",
+      "command(go test)",
+      "command(gh run list)",
+      "command(gh run view)",
+      "command(gh pr list)",
+      "command(gh pr view)",
+      "command(gh pr checks)",
+      "command(gh issue list)",
+      "command(gh issue view)",
+      "command(gh repo view)",
+      "command(ssh)",
+      "command(scp)",
+      "read_file({{HOME}}/.pyenv)",
+      "read_file({{HOME}}/.agy-powerline)",
+      "read_url(api.github.com)",
+      "read_url(registry.npmjs.org)"
+    ],
+    "deny": [
+      "read_file({{HOME}}/.ssh)",
+      "read_file({{HOME}}/.gnupg)",
+      "read_file({{HOME}}/.aws)",
+      "read_file({{HOME}}/.kube)",
+      "read_file({{HOME}}/.config/gh)",
+      "read_file({{HOME}}/.config/zsh/secrets.zsh)",
+      "read_file({{HOME}}/.config/claude-code/profiles)",
+      "read_file(**/.env)",
+      "read_file(**/.env.local)",
+      "read_file(**/.env.production)",
+      "read_file(**/.env.development)"
+    ],
+    "ask": [
+      "command(git push)",
+      "command(git rebase)",
+      "command(git commit --amend)",
+      "command(git reset --hard)"
+    ]
+  }
+}

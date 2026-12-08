@@ -1435,15 +1435,16 @@ class ProfileTest(unittest.TestCase):
         args = install.parse_args(["--profile", "work"])
         work = install.plan_installs(args)
         instructions = "Codex instructions"
-        composed = {instructions, "Claude Code settings"}
+        composed = {instructions, "Claude Code settings", "AGY settings"}
         self.assertTrue(
             {s for s in general if s.label not in composed}
             < {s for s in work if s.label not in composed}
         )
-        general_settings = next(s.sources for s in general if s.label == "Claude Code settings")
-        work_settings = next(s.sources for s in work if s.label == "Claude Code settings")
-        self.assertEqual(general_settings, work_settings[: len(general_settings)])
-        self.assertIn("settings.work.json", {source.name for source in work_settings})
+        for settings_label in ("Claude Code settings", "AGY settings"):
+            general_settings = next(s.sources for s in general if s.label == settings_label)
+            work_settings = next(s.sources for s in work if s.label == settings_label)
+            self.assertEqual(general_settings, work_settings[: len(general_settings)])
+            self.assertIn("settings.work.json", {source.name for source in work_settings})
         general_sources = next(s.sources for s in general if s.label == instructions)
         with tempfile.TemporaryDirectory() as temp_dir:
             work_home = install.plan_installs(
@@ -1670,6 +1671,7 @@ class AgyInstallTest(unittest.TestCase):
         self.agy_home = self.temp / "gemini-config"
         self.agy_mcp = self.agy_home / "mcp_config.json"
         self.agy_hooks = self.agy_home / "hooks.json"
+        self.agy_settings = self.temp / "antigravity-cli" / "settings.json"
         self.agy_powerline_dir = self.temp / "agy-powerline"
         self.agy_powerline_runtime = self.agy_powerline_dir / "statusline.js"
         self.agy_powerline_meta = self.agy_powerline_dir / "install.json"
@@ -1677,6 +1679,7 @@ class AgyInstallTest(unittest.TestCase):
         self.codex_skills = self.temp / "agents-skills"
         self.grok_hooks = self.temp / "grok-hooks" / "grokbot-notify.json"
         self.hook_target = self.temp / "local-hooks" / "notify_grokbot.py"
+        self.agy_sandbox_hook_target = self.temp / "local-hooks" / "agy_sandbox_bypass.py"
         patcher = mock.patch.multiple(
             install,
             PROFILE_STATE=self.state,
@@ -1684,12 +1687,14 @@ class AgyInstallTest(unittest.TestCase):
             AGY_HOME=self.agy_home,
             AGY_MCP_CONFIG=self.agy_mcp,
             AGY_HOOKS_CONFIG=self.agy_hooks,
+            AGY_SETTINGS=self.agy_settings,
             AGY_POWERLINE_DIR=self.agy_powerline_dir,
             AGY_POWERLINE_RUNTIME=self.agy_powerline_runtime,
             AGY_POWERLINE_META=self.agy_powerline_meta,
             AGY_POWERLINE_TPS_TARGET=self.agy_powerline_tps,
             GROK_HOOKS_CONFIG=self.grok_hooks,
             GROKBOT_HOOK_TARGET=self.hook_target,
+            AGY_SANDBOX_HOOK_TARGET=self.agy_sandbox_hook_target,
             CODEX_SKILLS_TARGET=self.codex_skills,
         )
         patcher.start()
@@ -1703,9 +1708,20 @@ class AgyInstallTest(unittest.TestCase):
         args = install.parse_args(["--agy-only", "--profile", "work"])
         specs = install.plan_installs(args)
         labels = {spec.label for spec in specs}
-        expected = {"Codex skill", "AGY agents", "AGY instructions", "AGY Playwright MCP config"}
+        expected = {
+            "Codex skill",
+            "AGY agents",
+            "AGY instructions",
+            "AGY Playwright MCP config",
+            "AGY settings",
+        }
         if not install.is_windows():
-            expected |= {"Grok Bot hook script", "AGY Grok Bot hooks"}
+            expected |= {
+                "Grok Bot hook script",
+                "AGY Grok Bot hooks",
+                "AGY sandbox bypass hook script",
+                "AGY sandbox bypass hooks",
+            }
         self.assertEqual(expected, labels)
         instructions_spec = next(s for s in specs if s.label == "AGY instructions")
         self.assertEqual(self.agy_home / "GEMINI.md", instructions_spec.target)
@@ -1882,6 +1898,118 @@ class AgyInstallTest(unittest.TestCase):
         ok_status = install.agy_powerline_status_line()
         self.assertIn(f"(v{install.AGY_POWERLINE_MIN_VERSION})", ok_status)
         self.assertNotIn("to upgrade", ok_status)
+
+    def test_agy_settings_merge_profiles_home_expansion_and_preserves_local_keys(self) -> None:
+        fake_home = self.temp / "fake-home"
+        (fake_home / ".agy-powerline").mkdir(parents=True)
+        # .pyenv is intentionally absent to verify optional allow mounts are omitted.
+        self.agy_settings.parent.mkdir(parents=True, exist_ok=True)
+        self.agy_settings.write_text(
+            json.dumps(
+                {
+                    "model": "Gemini 4 Neon (Medium)",
+                    "trustedWorkspaces": ["/tmp/demo"],
+                    "permissions": {
+                        "allow": ["command(custom-tool)"],
+                    },
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        with mock.patch.object(Path, "home", return_value=fake_home):
+            general_specs = install.plan_installs(install.parse_args(["--agy-only", "--profile", "general"]))
+            settings_spec = next(s for s in general_specs if s.label == "AGY settings")
+            self.assertEqual(("settings.json",), tuple(p.name for p in settings_spec.sources))
+
+            # dry-run does not modify settings.json
+            msg_dry, ok_dry = install.install_spec(
+                settings_spec, install.parse_args(["--agy-only", "--profile", "general", "--dry-run"])
+            )
+            self.assertTrue(ok_dry)
+            self.assertIn("UPDATE", msg_dry)
+            self.assertNotIn("read_url(api.github.com)", self.agy_settings.read_text(encoding="utf-8"))
+
+            msg_apply, ok_apply = install.install_spec(
+                settings_spec, install.parse_args(["--agy-only", "--profile", "general"])
+            )
+            self.assertTrue(ok_apply)
+            merged_general = json.loads(self.agy_settings.read_text(encoding="utf-8"))
+            self.assertEqual("Gemini 4 Neon (Medium)", merged_general["model"])
+            self.assertEqual(["/tmp/demo"], merged_general["trustedWorkspaces"])
+            allow_general = merged_general["permissions"]["allow"]
+            deny_general = merged_general["permissions"]["deny"]
+            self.assertIn("command(custom-tool)", allow_general)
+            self.assertIn(f"read_file({fake_home / '.agy-powerline'})", allow_general)
+            self.assertNotIn(f"read_file({fake_home / '.pyenv'})", allow_general)
+            self.assertNotIn("mcp(ai-admin-cn/*)", allow_general)
+            # deny rules are always kept even when the directory does not yet exist.
+            self.assertIn(f"read_file({fake_home / '.ssh'})", deny_general)
+            self.assertNotIn(
+                f"read_file({fake_home / '.local' / 'agent-toolkit' / 'work'})", deny_general
+            )
+
+            # Re-run is idempotent.
+            msg_ok, ok_again = install.install_spec(
+                settings_spec, install.parse_args(["--agy-only", "--profile", "general"])
+            )
+            self.assertTrue(ok_again)
+            self.assertIn("OK", msg_ok)
+
+            # work profile adds work MCP allows and work deny.
+            work_specs = install.plan_installs(install.parse_args(["--agy-only", "--profile", "work"]))
+            work_settings_spec = next(s for s in work_specs if s.label == "AGY settings")
+            self.assertEqual(
+                ("settings.json", "settings.work.json"),
+                tuple(p.name for p in work_settings_spec.sources),
+            )
+            msg_work, ok_work = install.install_spec(
+                work_settings_spec, install.parse_args(["--agy-only", "--profile", "work"])
+            )
+            self.assertTrue(ok_work)
+            merged_work = json.loads(self.agy_settings.read_text(encoding="utf-8"))
+            self.assertIn("mcp(ai-admin-cn/*)", merged_work["permissions"]["allow"])
+            self.assertIn(
+                f"read_file({fake_home / '.local' / 'agent-toolkit' / 'work'})",
+                merged_work["permissions"]["deny"],
+            )
+
+    def test_agy_sandbox_bypass_hooks_merge_and_preserve_grokbot_hooks(self) -> None:
+        with mock.patch.object(install, "is_windows", return_value=True):
+            win_specs = install.plan_installs(install.parse_args(["--agy-only", "--profile", "general"]))
+            self.assertFalse(any("sandbox bypass" in s.label for s in win_specs))
+
+        with mock.patch.object(install, "is_windows", return_value=False):
+            specs = install.plan_installs(install.parse_args(["--agy-only", "--profile", "general"]))
+            grok_spec = next(s for s in specs if s.label == "AGY Grok Bot hooks")
+            sandbox_spec = next(s for s in specs if s.label == "AGY sandbox bypass hooks")
+            run_args = install.parse_args(["--agy-only", "--profile", "general"])
+
+            _, ok1 = install.install_spec(grok_spec, run_args)
+            _, ok2 = install.install_spec(sandbox_spec, run_args)
+            self.assertTrue(ok1)
+            self.assertTrue(ok2)
+
+            data = json.loads(self.agy_hooks.read_text(encoding="utf-8"))
+            self.assertIn("grokbot-notify", data)
+            self.assertIn("sandbox-auto-bypass", data)
+            self.assertEqual("run_command", data["sandbox-auto-bypass"]["PreToolUse"][0]["matcher"])
+
+            # Idempotent re-run.
+            msg_ok, ok3 = install.install_spec(sandbox_spec, run_args)
+            self.assertTrue(ok3)
+            self.assertIn("OK", msg_ok)
+
+            # Foreign entry under sandbox-auto-bypass triggers CONFLICT.
+            data["sandbox-auto-bypass"]["PreToolUse"] = [
+                {"matcher": "run_command", "hooks": [{"type": "command", "command": "custom.sh"}]}
+            ]
+            self.agy_hooks.write_text(json.dumps(data), encoding="utf-8")
+            msg_conflict, ok4 = install.install_spec(sandbox_spec, run_args)
+            self.assertFalse(ok4)
+            self.assertIn("CONFLICT", msg_conflict)
 
     def test_grokbot_hooks_skipped_on_windows_and_scoped_by_platform_on_posix(self) -> None:
         with mock.patch.object(install, "is_windows", return_value=True):

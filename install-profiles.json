@@ -36,5 +36,9 @@
     "settings.defaults.json": "general",
     "settings.json": "general",
     "settings.work.json": "work"
+  },
+  "agy_settings": {
+    "settings.json": "general",
+    "settings.work.json": "work"
   }
 }

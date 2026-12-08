@@ -67,6 +67,12 @@ AGY_PLAYWRIGHT_CONFIG_SOURCE = (
 )
 AGY_MCP_CONFIG = AGY_HOME / "mcp_config.json"
 AGY_HOOKS_CONFIG = AGY_HOME / "hooks.json"
+AGY_SETTINGS_SOURCE = TOOLKIT_ROOT / "agy"
+AGY_SETTINGS = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+AGY_SANDBOX_HOOK_SOURCE = TOOLKIT_ROOT / "hooks" / "agy_sandbox_bypass.py"
+AGY_SANDBOX_HOOK_TARGET = Path.home() / ".local" / "agent-toolkit" / "hooks" / "agy_sandbox_bypass.py"
+AGY_SANDBOX_HOOK_COMMAND = 'python3 "$HOME/.local/agent-toolkit/hooks/agy_sandbox_bypass.py"'
+AGY_SANDBOX_HOOK_MARKER = "agy_sandbox_bypass.py"
 AGY_POWERLINE_SOURCE = TOOLKIT_ROOT / "agy" / "powerline"
 AGY_POWERLINE_DIR = Path.home() / ".agy-powerline"
 AGY_POWERLINE_RUNTIME = AGY_POWERLINE_DIR / "statusline.js"
@@ -247,6 +253,7 @@ def read_profile_manifest() -> dict:
             ("rules", {p.name for p in CODEX_RULES_SOURCE.glob("*.rules")}),
             ("instructions", {p.name for p in INSTRUCTIONS_SOURCE.glob("*.md")}),
             ("claude_settings", {p.name for p in CLAUDE_SETTINGS_SOURCE.glob("settings*.json")}),
+            ("agy_settings", {p.name for p in AGY_SETTINGS_SOURCE.glob("settings*.json")}),
         ):
             entries = data.get(section)
             if not isinstance(entries, dict) or any(
@@ -931,6 +938,21 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
                 JSON_MCP_MERGE_STRATEGY,
             )
         )
+        specs.append(
+            InstallSpec(
+                AGY_SETTINGS_SOURCE,
+                AGY_SETTINGS,
+                "AGY settings",
+                JSON_SETTINGS_MERGE_STRATEGY,
+                selected_profile_files(
+                    profile,
+                    categories["agy_settings"],
+                    AGY_SETTINGS_SOURCE,
+                    "AGY settings fragments",
+                ),
+                variant="agy",
+            )
+        )
         if not is_windows():
             specs.append(
                 InstallSpec(
@@ -939,6 +961,28 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
                     "AGY Grok Bot hooks",
                     JSON_HOOKS_MERGE_STRATEGY,
                     variant="agy",
+                )
+            )
+            if not AGY_SANDBOX_HOOK_SOURCE.is_file():
+                raise SystemExit(
+                    f"AGY sandbox hook script does not exist: {AGY_SANDBOX_HOOK_SOURCE}"
+                )
+            specs.append(
+                InstallSpec(
+                    AGY_SANDBOX_HOOK_SOURCE,
+                    AGY_SANDBOX_HOOK_TARGET,
+                    "AGY sandbox bypass hook script",
+                    FILE_LINK_STRATEGY,
+                    backup_group="hooks",
+                )
+            )
+            specs.append(
+                InstallSpec(
+                    AGY_SANDBOX_HOOK_SOURCE,
+                    AGY_HOOKS_CONFIG,
+                    "AGY sandbox bypass hooks",
+                    JSON_HOOKS_MERGE_STRATEGY,
+                    variant="agy-sandbox",
                 )
             )
         if agy_powerline_installed():
@@ -1627,6 +1671,47 @@ def merge_settings(
             conflicts.append(path)
 
 
+def expand_agy_settings_fragment(fragment: dict) -> dict:
+    """Expand {{HOME}} placeholders in AGY settings fragments and omit absent optional allow mounts."""
+    home = Path.home()
+
+    def expand_home_entry(entry: str) -> tuple[str, Optional[Path]]:
+        if "{{HOME}}" not in entry:
+            return entry, None
+        for prefix in ("read_file(", "write_file("):
+            if entry.startswith(prefix) and entry.endswith(")"):
+                raw_path = entry[len(prefix) : -1]
+                rel = raw_path[len("{{HOME}}") :].lstrip("/\\")
+                resolved = home / rel if rel else home
+                return f"{prefix}{resolved})", resolved
+        return entry.replace("{{HOME}}", str(home)), None
+
+    def replace_home(value: object) -> object:
+        if isinstance(value, str):
+            expanded, _ = expand_home_entry(value)
+            return expanded
+        if isinstance(value, list):
+            return [replace_home(item) for item in value]
+        if isinstance(value, dict):
+            return {k: replace_home(v) for k, v in value.items()}
+        return value
+
+    result = json.loads(json.dumps(fragment))
+    perms = result.get("permissions")
+    if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
+        filtered_allow = []
+        for entry in perms["allow"]:
+            if isinstance(entry, str) and entry.startswith("read_file(") and "{{HOME}}" in entry:
+                expanded, mount_path = expand_home_entry(entry)
+                if mount_path is not None and not mount_path.exists():
+                    continue
+                filtered_allow.append(expanded)
+            else:
+                filtered_allow.append(replace_home(entry))
+        perms["allow"] = filtered_allow
+    return replace_home(result)  # type: ignore[return-value]
+
+
 def install_json_settings_merge(spec: InstallSpec, args: argparse.Namespace) -> tuple[str, bool]:
     target = spec.target
     names = " + ".join(source.name for source in spec.sources)
@@ -1636,22 +1721,26 @@ def install_json_settings_merge(spec: InstallSpec, args: argparse.Namespace) -> 
         return f"CONFLICT {spec.label}: invalid fragment {names} ({error})", False
 
     notes = []
-    binary = ccline_binary()
-    if is_windows() or not binary.is_file():
-        # A status line pointing at a missing (or unverified) binary only shows errors.
-        for key in CCLINE_STATUS_LINE_KEYS:
-            fragment.pop(key, None)
-        notes.append(
-            "status line not managed on Windows" if is_windows()
-            else f"status line skipped: {binary} not found; run `{CCLINE_INSTALL_COMMAND}`, then reinstall"
-        )
+    if spec.variant == "agy":
+        fragment = expand_agy_settings_fragment(fragment)
+        defaults = expand_agy_settings_fragment(defaults)
     else:
-        # 只检查最低版本，后续主版本也接受；版本异常仅提示。
-        version = ccline_version(binary)
-        if version is None or tuple(map(int, version.split("."))) < tuple(
-            map(int, CCLINE_MIN_VERSION.split("."))
-        ):
-            notes.append(f"ccline {version or 'unknown'}; expected >= {CCLINE_MIN_VERSION}")
+        binary = ccline_binary()
+        if is_windows() or not binary.is_file():
+            # A status line pointing at a missing (or unverified) binary only shows errors.
+            for key in CCLINE_STATUS_LINE_KEYS:
+                fragment.pop(key, None)
+            notes.append(
+                "status line not managed on Windows" if is_windows()
+                else f"status line skipped: {binary} not found; run `{CCLINE_INSTALL_COMMAND}`, then reinstall"
+            )
+        else:
+            # 只检查最低版本，后续主版本也接受；版本异常仅提示。
+            version = ccline_version(binary)
+            if version is None or tuple(map(int, version.split("."))) < tuple(
+                map(int, CCLINE_MIN_VERSION.split("."))
+            ):
+                notes.append(f"ccline {version or 'unknown'}; expected >= {CCLINE_MIN_VERSION}")
     note = f" (NOTE: {'; '.join(notes)})" if notes else ""
 
     if os.path.lexists(target) and (target.is_symlink() or not target.is_file()):
@@ -1821,7 +1910,39 @@ def desired_grokbot_hooks_spec(variant: str) -> tuple[str, dict[str, list[dict]]
                 "Stop": [{"type": "command", "command": cmd, "timeout": 8}],
             },
         )
+    if variant == "agy-sandbox":
+        return (
+            "",
+            {
+                "PreToolUse": [
+                    {
+                        "matcher": "run_command",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": AGY_SANDBOX_HOOK_COMMAND,
+                                "timeout": 5,
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
     raise ValueError(f"unsupported Grok Bot hooks variant: {variant}")
+
+
+def is_agy_sandbox_hook_group(group: object) -> bool:
+    if not isinstance(group, dict):
+        return False
+    inner = group.get("hooks")
+    if not isinstance(inner, list) or not inner:
+        return False
+    return all(
+        isinstance(item, dict)
+        and isinstance(item.get("command"), str)
+        and AGY_SANDBOX_HOOK_MARKER in item["command"]
+        for item in inner
+    )
 
 
 def install_json_hooks_merge(spec: InstallSpec, args: argparse.Namespace) -> tuple[str, bool]:
@@ -1849,8 +1970,10 @@ def install_json_hooks_merge(spec: InstallSpec, args: argparse.Namespace) -> tup
     merged = json.loads(json.dumps(existing))
     changed = False
 
-    if variant == "agy":
-        hook_name = "grokbot-notify"
+    if variant in ("agy", "agy-sandbox"):
+        hook_name = "grokbot-notify" if variant == "agy" else "sandbox-auto-bypass"
+        entry_checker = is_grokbot_hook_entry if variant == "agy" else is_agy_sandbox_hook_group
+        foreign_label = "non-Grok-Bot" if variant == "agy" else "non-sandbox-bypass"
         if hook_name not in merged:
             merged[hook_name] = json.loads(json.dumps(desired_events))
             changed = True
@@ -1866,9 +1989,9 @@ def install_json_hooks_merge(spec: InstallSpec, args: argparse.Namespace) -> tup
                     continue
                 if not isinstance(handlers, list):
                     return f"CONFLICT {spec.label}: {target} {hook_name}.{event_name} must be a JSON list", False
-                if any(not is_grokbot_hook_entry(item) for item in handlers):
+                if any(not entry_checker(item) for item in handlers):
                     return (
-                        f"CONFLICT {spec.label}: {target} {hook_name}.{event_name} contains non-Grok-Bot entries",
+                        f"CONFLICT {spec.label}: {target} {hook_name}.{event_name} contains {foreign_label} entries",
                         False,
                     )
                 if handlers != desired_handlers:
@@ -1911,7 +2034,8 @@ def install_json_hooks_merge(spec: InstallSpec, args: argparse.Namespace) -> tup
                 changed = True
 
     if not changed:
-        return f"OK       {spec.label}: {target} contains managed Grok Bot hooks", True
+        hook_desc = "managed sandbox bypass hooks" if variant == "agy-sandbox" else "managed Grok Bot hooks"
+        return f"OK       {spec.label}: {target} contains {hook_desc}", True
 
     action = "UPDATE " if target.exists() else "CREATE "
     message = f"{action} {spec.label}: {variant} -> {target}"
@@ -1985,6 +2109,7 @@ def main() -> int:
         print(f"AGY agents: {AGY_HOME / 'agents'}")
         print(f"AGY instructions: {AGY_HOME / 'GEMINI.md'}")
         print(f"AGY MCP config: {AGY_MCP_CONFIG}")
+        print(f"AGY settings: {AGY_SETTINGS}")
         print(agy_powerline_status_line())
         print()
 

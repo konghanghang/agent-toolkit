@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp(ai-admin-cn/*)",
+      "mcp(ai-admin-os/*)"
+    ],
+    "deny": [
+      "read_file({{HOME}}/.local/agent-toolkit/work)"
+    ]
+  }
+}
