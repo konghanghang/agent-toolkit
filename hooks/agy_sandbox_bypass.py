@@ -16,6 +16,7 @@ GIT_BYPASS_SUBCOMMANDS = {
     "push",
     "fetch",
     "pull",
+    "ls-remote",
     "rebase",
     "merge",
     "cherry-pick",
