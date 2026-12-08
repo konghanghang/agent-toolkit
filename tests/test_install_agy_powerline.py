@@ -211,6 +211,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.assertIn("exceeds200k: false,", patched)
         self.assertNotIn('"("\n', patched)
         self.assertNotIn('      "(" +\n', patched)
+        self.assertIn("fg(palette.text) +\n      tag() +\n      fg(palette.git) +\n      branch +", patched)
         self.assertIn("widget.showReset", patched)
 
         msg_again, ok_again = install_agy_powerline.patch_runtime_statusline(self.runtime_target, dry_run=False)
@@ -237,7 +238,17 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.assertEqual("classic", loaded["layout"])
         widget_ids = [w["id"] for w in loaded["widgets"]]
         self.assertEqual(
-            ["model", "project", "git", "contextPct", "fiveHourPct", "weeklyPct", "exec", "tokensToday"],
+            [
+                "model",
+                "project",
+                "git",
+                "contextPct",
+                "fiveHourPct",
+                "weeklyPct",
+                "exec",
+                "tokensToday",
+                "tasks",
+            ],
             widget_ids,
         )
         exec_widget = next(w for w in loaded["widgets"] if w["id"] == "exec")

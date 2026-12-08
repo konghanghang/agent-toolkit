@@ -55,7 +55,7 @@
     },
     {
       "id": "git",
-      "icon": ""
+      "icon": ""
     },
     {
       "id": "contextPct",
@@ -86,6 +86,11 @@
       "id": "tokensToday",
       "icon": "",
       "label": "day"
+    },
+    {
+      "id": "tasks",
+      "icon": "",
+      "names": true
     }
   ]
 }

@@ -76,8 +76,9 @@ RUNTIME_PATCHES: tuple[tuple[str, str, str], ...] = (
         ),
         (
             "    gitBranch: ({ branch, dirty, opStr, syncPart }) =>\n"
-            "      fg(palette.git) +\n"
+            "      fg(palette.text) +\n"
             "      tag() +\n"
+            "      fg(palette.git) +\n"
             "      branch +\n"
             "      (dirty ? `${fg(palette.gitDirty)}*` : \"\") +\n"
             "      (opStr ? `${fg(palette.gitDirty)} ${opStr}` : \"\") +\n"
