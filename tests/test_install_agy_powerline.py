@@ -185,9 +185,11 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.assertFalse(self.config_target.exists())
         self.assertFalse(self.tps_target.exists())
         output = stdout.getvalue()
+        npm_name = "npm.cmd" if install.is_windows() else "npm"
+        cli_name = "agy-powerline.cmd" if install.is_windows() else "agy-powerline"
         self.assertIn("agy-powerline upstream installer", output)
-        self.assertIn("npm install -g agy-powerline@latest", output)
-        self.assertIn("agy-powerline init --yes", output)
+        self.assertIn(f"{npm_name} install -g agy-powerline@latest", output)
+        self.assertIn(f"{cli_name} init --yes", output)
 
     def test_patch_runtime_statusline_is_idempotent(self) -> None:
         self.powerline_dir.mkdir(parents=True)
