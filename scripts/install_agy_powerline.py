@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -20,6 +23,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import install  # noqa: E402
 
 AGY_POWERLINE_PACKAGE = "agy-powerline@latest"
+AGY_POWERLINE_NPM_LATEST_URL = "https://registry.npmjs.org/agy-powerline/latest"
 # Node.js >= 22.13.0 提供内置 node:sqlite，供 tokensToday 与精确 tps.js 使用。
 MIN_NODE_VERSION = (22, 13, 0)
 MIN_AGY_VERSION = (1, 1, 0)
@@ -31,7 +35,7 @@ AGY_SESSION_ENV_VARS = (
     "AGY_SESSION_ID",
 )
 
-# 针对 agy-powerline 运行时 statusline.js 的三处紧凑化补丁（幂等）。
+# 针对 agy-powerline 运行时 statusline.js 的四处紧凑化补丁（幂等）。
 RUNTIME_PATCHES: tuple[tuple[str, str, str], ...] = (
     (
         "remove-rem-suffix",
@@ -40,8 +44,46 @@ RUNTIME_PATCHES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "disable-over-200k",
-        "    exceeds200k: Boolean(session?.exceeds200k),",
-        "    exceeds200k: false,",
+        (
+            "  return {\n"
+            "    size: contextSize,\n"
+            "    pct: session?.contextPct ?? 0,\n"
+            "    exceeds200k: Boolean(session?.exceeds200k),\n"
+            "  };"
+        ),
+        (
+            "  return {\n"
+            "    size: contextSize,\n"
+            "    pct: session?.contextPct ?? 0,\n"
+            "    exceeds200k: false,\n"
+            "  };"
+        ),
+    ),
+    (
+        "strip-git-branch-parens",
+        (
+            "    gitBranch: ({ branch, dirty, opStr, syncPart }) =>\n"
+            "      fg(palette.git) +\n"
+            "      tag() +\n"
+            "      \"(\" +\n"
+            "      branch +\n"
+            "      (dirty ? `${fg(palette.gitDirty)}*` : \"\") +\n"
+            "      (opStr ? `${fg(palette.gitDirty)} ${opStr}` : \"\") +\n"
+            "      (syncPart ? `${fg(palette.git)}${syncPart}` : \"\") +\n"
+            "      fg(palette.git) +\n"
+            "      \")\" +\n"
+            "      RESET,"
+        ),
+        (
+            "    gitBranch: ({ branch, dirty, opStr, syncPart }) =>\n"
+            "      fg(palette.git) +\n"
+            "      tag() +\n"
+            "      branch +\n"
+            "      (dirty ? `${fg(palette.gitDirty)}*` : \"\") +\n"
+            "      (opStr ? `${fg(palette.gitDirty)} ${opStr}` : \"\") +\n"
+            "      (syncPart ? `${fg(palette.git)}${syncPart}` : \"\") +\n"
+            "      RESET,"
+        ),
     ),
     (
         "compact-inline-reset",
@@ -100,6 +142,11 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         )
     )
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Check local installed version against toolkit baseline and npm latest without modifying files",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print prerequisite checks and planned actions without downloading or writing",
@@ -107,7 +154,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--skip-upstream",
         action="store_true",
-        help="Skip running `npx agy-powerline init --yes` and only sync managed config and tps.js",
+        help="Skip global `npm install -g agy-powerline@latest` and `agy-powerline init --yes`, only sync managed config and tps.js",
     )
     parser.add_argument(
         "--force",
@@ -250,13 +297,22 @@ def check_prerequisites() -> tuple[list[str], dict[str, str], Optional[Path]]:
     return errors, env, node_binary
 
 
-def upstream_init_command(node_binary: Optional[Path]) -> list[str]:
-    npx_name = "npx.cmd" if install.is_windows() else "npx"
+def upstream_install_command(node_binary: Optional[Path]) -> list[str]:
+    npm_name = "npm.cmd" if install.is_windows() else "npm"
     if node_binary is not None:
-        sibling = node_binary.parent / npx_name
+        sibling = node_binary.parent / npm_name
         if sibling.is_file():
-            return [str(sibling), "-y", AGY_POWERLINE_PACKAGE, "init", "--yes"]
-    return [npx_name, "-y", AGY_POWERLINE_PACKAGE, "init", "--yes"]
+            return [str(sibling), "install", "-g", AGY_POWERLINE_PACKAGE]
+    return [npm_name, "install", "-g", AGY_POWERLINE_PACKAGE]
+
+
+def upstream_init_command(node_binary: Optional[Path]) -> list[str]:
+    cli_name = "agy-powerline.cmd" if install.is_windows() else "agy-powerline"
+    if node_binary is not None:
+        sibling = node_binary.parent / cli_name
+        if sibling.is_file():
+            return [str(sibling), "init", "--yes"]
+    return [cli_name, "init", "--yes"]
 
 
 def run_upstream_installer(
@@ -264,18 +320,41 @@ def run_upstream_installer(
     env: Optional[dict[str, str]] = None,
     node_binary: Optional[Path] = None,
 ) -> tuple[str, bool]:
-    cmd = upstream_init_command(node_binary)
+    install_cmd = upstream_install_command(node_binary)
+    init_cmd = upstream_init_command(node_binary)
     if dry_run:
-        return f"RUN      agy-powerline upstream installer: {' '.join(cmd)}", True
+        return (
+            f"RUN      agy-powerline upstream installer: {' '.join(install_cmd)} && {' '.join(init_cmd)}",
+            True,
+        )
 
     try:
-        result = subprocess.run(cmd, env=env)
+        install_result = subprocess.run(install_cmd, env=env)
     except OSError as error:
-        return f"ERROR    agy-powerline upstream installer: failed to run {cmd[0]} ({error})", False
-
-    if result.returncode != 0:
         return (
-            f"ERROR    agy-powerline upstream installer: exited with code {result.returncode}",
+            f"ERROR    agy-powerline global install: failed to run {install_cmd[0]} ({error})",
+            False,
+        )
+
+    if install_result.returncode != 0:
+        return (
+            f"ERROR    agy-powerline global install: exited with code {install_result.returncode}",
+            False,
+        )
+
+    # npm install -g 完成后再解析一次，确保命中刚安装的同级 agy-powerline 二进制。
+    init_cmd = upstream_init_command(node_binary)
+    try:
+        init_result = subprocess.run(init_cmd, env=env)
+    except OSError as error:
+        return (
+            f"ERROR    agy-powerline upstream installer: failed to run {init_cmd[0]} ({error})",
+            False,
+        )
+
+    if init_result.returncode != 0:
+        return (
+            f"ERROR    agy-powerline upstream installer: exited with code {init_result.returncode}",
             False,
         )
     return f"INSTALL  agy-powerline upstream installer: {AGY_POWERLINE_PACKAGE}", True
@@ -292,11 +371,11 @@ def patch_runtime_statusline(runtime_path: Path, dry_run: bool) -> tuple[str, bo
     missing: list[str] = []
 
     for name, target, replacement in RUNTIME_PATCHES:
-        if replacement in content:
-            continue
         if target in content:
             content = content.replace(target, replacement, 1)
             applied.append(name)
+        elif replacement in content:
+            continue
         else:
             missing.append(name)
 
@@ -388,8 +467,81 @@ def sync_managed_config(
     return f"WRITE    AGY Powerline config: {target}", True
 
 
+def fetch_upstream_latest_version(timeout: int = 10) -> tuple[Optional[str], Optional[str]]:
+    request = urllib.request.Request(
+        AGY_POWERLINE_NPM_LATEST_URL,
+        headers={"Accept": "application/json", "User-Agent": "agent-toolkit"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, urllib.error.URLError, ValueError) as error:
+        return None, str(error)
+    if not isinstance(payload, dict):
+        return None, "unexpected npm registry response"
+    raw = payload.get("version")
+    parsed = parse_semver(raw) if isinstance(raw, str) else None
+    if parsed is None:
+        return None, "missing valid version in npm registry response"
+    return format_semver(parsed), None
+
+
+def run_version_check() -> int:
+    installed = install.agy_powerline_installed()
+    local_version = install.agy_powerline_version() if installed else None
+    local_tuple = parse_semver(local_version) if local_version else None
+    baseline_version = install.AGY_POWERLINE_MIN_VERSION
+    baseline_tuple = parse_semver(baseline_version)
+    upstream_version, upstream_error = fetch_upstream_latest_version()
+    upstream_tuple = parse_semver(upstream_version) if upstream_version else None
+
+    if not installed:
+        local_display = "not installed"
+    elif local_version:
+        local_display = f"v{local_version}"
+    else:
+        local_display = "installed (version unknown)"
+
+    print(f"Local:    {local_display}")
+    print(f"Toolkit:  v{baseline_version} (baseline)")
+    if upstream_version:
+        print(f"Upstream: v{upstream_version} (npm latest)")
+    else:
+        print(f"Upstream: unavailable ({upstream_error})")
+
+    if not installed:
+        print(f"Status:   not installed (run `{install.AGY_POWERLINE_INSTALL_COMMAND}` to install)")
+        return 0 if upstream_error is None else 1
+
+    needs_baseline = local_tuple is None or (baseline_tuple is not None and local_tuple < baseline_tuple)
+    needs_upstream = (
+        upstream_tuple is not None and (local_tuple is None or local_tuple < upstream_tuple)
+    )
+
+    if needs_upstream:
+        print(
+            f"Status:   update available (v{upstream_version}; run `{install.AGY_POWERLINE_INSTALL_COMMAND}`)"
+        )
+        return 0
+    if needs_baseline:
+        print(
+            f"Status:   behind toolkit baseline (expected >= v{baseline_version}; "
+            f"run `{install.AGY_POWERLINE_INSTALL_COMMAND}`)"
+        )
+        return 0 if upstream_error is None else 1
+    if upstream_error is not None:
+        print("Status:   meets toolkit baseline (upstream check failed)")
+        return 1
+
+    print("Status:   up to date")
+    return 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
+
+    if args.check:
+        return run_version_check()
 
     if not args.skip_upstream and not args.allow_inside_agy:
         env_key = running_inside_agy_session()
@@ -434,8 +586,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
 
     mode = "dry-run" if args.dry_run else "complete"
+    installed_version = None if args.dry_run else install.agy_powerline_version()
+    version_suffix = f" (v{installed_version})" if installed_version else ""
     print(
-        f"\nAGY Powerline installation {mode}. Open a fresh `agy` session to verify the status line."
+        f"\nAGY Powerline installation {mode}{version_suffix}. Open a fresh `agy` session to verify the status line."
     )
     return 0
 

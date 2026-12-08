@@ -1672,6 +1672,7 @@ class AgyInstallTest(unittest.TestCase):
         self.agy_hooks = self.agy_home / "hooks.json"
         self.agy_powerline_dir = self.temp / "agy-powerline"
         self.agy_powerline_runtime = self.agy_powerline_dir / "statusline.js"
+        self.agy_powerline_meta = self.agy_powerline_dir / "install.json"
         self.agy_powerline_tps = self.agy_powerline_dir / "tps.js"
         self.codex_skills = self.temp / "agents-skills"
         self.grok_hooks = self.temp / "grok-hooks" / "grokbot-notify.json"
@@ -1685,6 +1686,7 @@ class AgyInstallTest(unittest.TestCase):
             AGY_HOOKS_CONFIG=self.agy_hooks,
             AGY_POWERLINE_DIR=self.agy_powerline_dir,
             AGY_POWERLINE_RUNTIME=self.agy_powerline_runtime,
+            AGY_POWERLINE_META=self.agy_powerline_meta,
             AGY_POWERLINE_TPS_TARGET=self.agy_powerline_tps,
             GROK_HOOKS_CONFIG=self.grok_hooks,
             GROKBOT_HOOK_TARGET=self.hook_target,
@@ -1850,6 +1852,36 @@ class AgyInstallTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("CONFLICT", message)
         self.assertIn("// custom tps", self.agy_powerline_tps.read_text(encoding="utf-8"))
+
+    def test_agy_powerline_version_and_status_line(self) -> None:
+        self.assertIsNone(install.agy_powerline_version())
+        self.assertIn("not installed", install.agy_powerline_status_line())
+
+        self.agy_powerline_dir.mkdir(parents=True)
+        self.agy_powerline_runtime.write_text("// runtime\n", encoding="utf-8")
+        # Installed without install.json reports unknown version and upgrade hint.
+        unknown_status = install.agy_powerline_status_line()
+        self.assertIn("version unknown", unknown_status)
+        self.assertIn(f"expected >= v{install.AGY_POWERLINE_MIN_VERSION}", unknown_status)
+
+        # Corrupted install.json is handled gracefully.
+        self.agy_powerline_meta.write_text("{invalid", encoding="utf-8")
+        self.assertIsNone(install.agy_powerline_version())
+
+        # Outdated local version prompts upgrade.
+        self.agy_powerline_meta.write_text(json.dumps({"version": "2.0.1"}), encoding="utf-8")
+        self.assertEqual("2.0.1", install.agy_powerline_version())
+        outdated_status = install.agy_powerline_status_line()
+        self.assertIn("v2.0.1", outdated_status)
+        self.assertIn("to upgrade", outdated_status)
+
+        # Version meeting baseline prints clean version without upgrade prompt.
+        self.agy_powerline_meta.write_text(
+            json.dumps({"version": install.AGY_POWERLINE_MIN_VERSION}), encoding="utf-8"
+        )
+        ok_status = install.agy_powerline_status_line()
+        self.assertIn(f"(v{install.AGY_POWERLINE_MIN_VERSION})", ok_status)
+        self.assertNotIn("to upgrade", ok_status)
 
     def test_grokbot_hooks_skipped_on_windows_and_scoped_by_platform_on_posix(self) -> None:
         with mock.patch.object(install, "is_windows", return_value=True):

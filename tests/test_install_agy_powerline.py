@@ -19,6 +19,13 @@ import install_agy_powerline  # noqa: E402
 
 SAMPLE_RUNTIME = (
     "function resolveContextView() {\n"
+    "  if (contextSize > 0 && limit < contextSize) {\n"
+    "    return {\n"
+    "      size: limit,\n"
+    "      pct: 50,\n"
+    "      exceeds200k: false,\n"
+    "    };\n"
+    "  }\n"
     "  return {\n"
     "    size: contextSize,\n"
     "    pct: session?.contextPct ?? 0,\n"
@@ -43,6 +50,17 @@ SAMPLE_RUNTIME = (
     "      RESET\n"
     "    );\n"
     "  }\n"
+    "    gitBranch: ({ branch, dirty, opStr, syncPart }) =>\n"
+    "      fg(palette.git) +\n"
+    "      tag() +\n"
+    "      \"(\" +\n"
+    "      branch +\n"
+    "      (dirty ? `${fg(palette.gitDirty)}*` : \"\") +\n"
+    "      (opStr ? `${fg(palette.gitDirty)} ${opStr}` : \"\") +\n"
+    "      (syncPart ? `${fg(palette.git)}${syncPart}` : \"\") +\n"
+    "      fg(palette.git) +\n"
+    "      \")\" +\n"
+    "      RESET,\n"
 )
 
 
@@ -53,6 +71,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.temp = Path(self.temp_dir.name)
         self.powerline_dir = self.temp / "agy-powerline"
         self.runtime_target = self.powerline_dir / "statusline.js"
+        self.meta_target = self.powerline_dir / "install.json"
         self.config_target = self.powerline_dir / "statusline.config.json"
         self.tps_target = self.powerline_dir / "tps.js"
         self.backup_dir = self.temp / "backups"
@@ -60,6 +79,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
             install,
             AGY_POWERLINE_DIR=self.powerline_dir,
             AGY_POWERLINE_RUNTIME=self.runtime_target,
+            AGY_POWERLINE_META=self.meta_target,
             AGY_POWERLINE_CONFIG_TARGET=self.config_target,
             AGY_POWERLINE_TPS_TARGET=self.tps_target,
         )
@@ -147,7 +167,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
             self.assertEqual(0, rc)
             self.assertIn("dry-run", stdout.getvalue())
 
-    def test_dry_run_does_not_run_npx_or_write_files(self) -> None:
+    def test_dry_run_does_not_run_npm_or_write_files(self) -> None:
         stdout = io.StringIO()
         with (
             mock.patch.object(install_agy_powerline, "running_inside_agy_session", return_value=None),
@@ -164,7 +184,10 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         run_mock.assert_not_called()
         self.assertFalse(self.config_target.exists())
         self.assertFalse(self.tps_target.exists())
-        self.assertIn("agy-powerline upstream installer", stdout.getvalue())
+        output = stdout.getvalue()
+        self.assertIn("agy-powerline upstream installer", output)
+        self.assertIn("npm install -g agy-powerline@latest", output)
+        self.assertIn("agy-powerline init --yes", output)
 
     def test_patch_runtime_statusline_is_idempotent(self) -> None:
         self.powerline_dir.mkdir(parents=True)
@@ -179,10 +202,13 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.assertTrue(ok_apply)
         self.assertIn("remove-rem-suffix", msg_apply)
         self.assertIn("disable-over-200k", msg_apply)
+        self.assertIn("strip-git-branch-parens", msg_apply)
         self.assertIn("compact-inline-reset", msg_apply)
         patched = self.runtime_target.read_text(encoding="utf-8")
         self.assertNotIn("${word}", patched)
         self.assertIn("exceeds200k: false,", patched)
+        self.assertNotIn('"("\n', patched)
+        self.assertNotIn('      "(" +\n', patched)
         self.assertIn("widget.showReset", patched)
 
         msg_again, ok_again = install_agy_powerline.patch_runtime_statusline(self.runtime_target, dry_run=False)
@@ -242,19 +268,25 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         self.assertEqual("classic", json.loads(self.config_target.read_text(encoding="utf-8"))["layout"])
         self.assertTrue((self.backup_dir / "agy-powerline").is_dir())
 
-    def test_upstream_installer_runs_npx_and_syncs_files(self) -> None:
+    def test_upstream_installer_runs_global_npm_and_init_then_syncs_files(self) -> None:
         fake_node = self.temp / "fnm" / "bin" / "node"
-        fake_npx = self.temp / "fnm" / "bin" / "npx"
+        fake_npm = self.temp / "fnm" / "bin" / "npm"
+        fake_cli = self.temp / "fnm" / "bin" / "agy-powerline"
         fake_node.parent.mkdir(parents=True)
         fake_node.write_text("", encoding="utf-8")
-        fake_npx.write_text("", encoding="utf-8")
+        fake_npm.write_text("", encoding="utf-8")
 
         def fake_run(cmd, env=None):
+            if cmd[0] == str(fake_npm):
+                fake_cli.write_text("", encoding="utf-8")
+                return mock.Mock(returncode=0)
             self.powerline_dir.mkdir(parents=True, exist_ok=True)
             self.runtime_target.write_text(SAMPLE_RUNTIME, encoding="utf-8")
+            self.meta_target.write_text(json.dumps({"version": "2.1.2"}), encoding="utf-8")
             self.config_target.write_text('{"layout":"pills"}\n', encoding="utf-8")
             return mock.Mock(returncode=0)
 
+        stdout = io.StringIO()
         with (
             mock.patch.object(install_agy_powerline, "running_inside_agy_session", return_value=None),
             mock.patch.object(install, "is_windows", return_value=False),
@@ -264,16 +296,87 @@ class InstallAgyPowerlineTests(unittest.TestCase):
                 return_value=([], {"PATH": str(fake_node.parent)}, fake_node),
             ),
             mock.patch.object(install_agy_powerline.subprocess, "run", side_effect=fake_run) as run_mock,
-            mock.patch("sys.stdout", io.StringIO()),
+            mock.patch("sys.stdout", stdout),
         ):
             rc = install_agy_powerline.main([])
 
         self.assertEqual(0, rc)
-        called_cmd = run_mock.call_args[0][0]
-        self.assertEqual([str(fake_npx), "-y", "agy-powerline@latest", "init", "--yes"], called_cmd)
+        self.assertEqual(2, run_mock.call_count)
+        self.assertEqual(
+            [str(fake_npm), "install", "-g", "agy-powerline@latest"],
+            run_mock.call_args_list[0][0][0],
+        )
+        self.assertEqual(
+            [str(fake_cli), "init", "--yes"],
+            run_mock.call_args_list[1][0][0],
+        )
         self.assertTrue(self.tps_target.exists())
         self.assertEqual("classic", json.loads(self.config_target.read_text(encoding="utf-8"))["layout"])
         self.assertIn("exceeds200k: false,", self.runtime_target.read_text(encoding="utf-8"))
+        self.assertIn("complete (v2.1.2)", stdout.getvalue())
+
+    def test_check_reports_update_available_up_to_date_and_offline_error(self) -> None:
+        # Allowed even inside an active AGY session because --check is read-only.
+        with mock.patch.dict(os.environ, {"AGY_SESSION_ID": "sess-1"}):
+            stdout_not_installed = io.StringIO()
+            with (
+                mock.patch.object(
+                    install_agy_powerline,
+                    "fetch_upstream_latest_version",
+                    return_value=("2.1.2", None),
+                ),
+                mock.patch("sys.stdout", stdout_not_installed),
+            ):
+                rc = install_agy_powerline.main(["--check"])
+            self.assertEqual(0, rc)
+            self.assertIn("Local:    not installed", stdout_not_installed.getvalue())
+            self.assertIn("Upstream: v2.1.2", stdout_not_installed.getvalue())
+
+            self.powerline_dir.mkdir(parents=True)
+            self.runtime_target.write_text(SAMPLE_RUNTIME, encoding="utf-8")
+            self.meta_target.write_text(json.dumps({"version": "2.0.1"}), encoding="utf-8")
+
+            stdout_outdated = io.StringIO()
+            with (
+                mock.patch.object(
+                    install_agy_powerline,
+                    "fetch_upstream_latest_version",
+                    return_value=("2.1.2", None),
+                ),
+                mock.patch("sys.stdout", stdout_outdated),
+            ):
+                rc = install_agy_powerline.main(["--check"])
+            self.assertEqual(0, rc)
+            self.assertIn("Local:    v2.0.1", stdout_outdated.getvalue())
+            self.assertIn("update available (v2.1.2", stdout_outdated.getvalue())
+
+            self.meta_target.write_text(json.dumps({"version": "2.1.2"}), encoding="utf-8")
+            stdout_current = io.StringIO()
+            with (
+                mock.patch.object(
+                    install_agy_powerline,
+                    "fetch_upstream_latest_version",
+                    return_value=("2.1.2", None),
+                ),
+                mock.patch("sys.stdout", stdout_current),
+            ):
+                rc = install_agy_powerline.main(["--check"])
+            self.assertEqual(0, rc)
+            self.assertIn("Status:   up to date", stdout_current.getvalue())
+
+            stdout_offline = io.StringIO()
+            with (
+                mock.patch.object(
+                    install_agy_powerline,
+                    "fetch_upstream_latest_version",
+                    return_value=(None, "network down"),
+                ),
+                mock.patch("sys.stdout", stdout_offline),
+            ):
+                rc = install_agy_powerline.main(["--check"])
+            self.assertEqual(1, rc)
+            self.assertIn("unavailable (network down)", stdout_offline.getvalue())
+            self.assertIn("meets toolkit baseline", stdout_offline.getvalue())
 
 
 if __name__ == "__main__":

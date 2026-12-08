@@ -70,8 +70,10 @@ AGY_HOOKS_CONFIG = AGY_HOME / "hooks.json"
 AGY_POWERLINE_SOURCE = TOOLKIT_ROOT / "agy" / "powerline"
 AGY_POWERLINE_DIR = Path.home() / ".agy-powerline"
 AGY_POWERLINE_RUNTIME = AGY_POWERLINE_DIR / "statusline.js"
+AGY_POWERLINE_META = AGY_POWERLINE_DIR / "install.json"
 AGY_POWERLINE_CONFIG_TARGET = AGY_POWERLINE_DIR / "statusline.config.json"
 AGY_POWERLINE_TPS_TARGET = AGY_POWERLINE_DIR / "tps.js"
+AGY_POWERLINE_MIN_VERSION = "2.1.2"
 AGY_POWERLINE_INSTALL_COMMAND = "python3 scripts/install_agy_powerline.py"
 GROK_HOME = Path.home() / ".grok"
 GROK_HOOKS_CONFIG = GROK_HOME / "hooks" / "grokbot-notify.json"
@@ -1506,6 +1508,48 @@ def agy_powerline_installed() -> bool:
         return False
 
 
+def parse_semver_tuple(text: Optional[str]) -> Optional[tuple[int, int, int]]:
+    if not text:
+        return None
+    match = re.search(r"v?(\d+)\.(\d+)\.(\d+)", str(text))
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def agy_powerline_version() -> Optional[str]:
+    try:
+        if not AGY_POWERLINE_META.is_file():
+            return None
+        data = json.loads(AGY_POWERLINE_META.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("version")
+    parsed = parse_semver_tuple(raw if isinstance(raw, str) else None)
+    if parsed is None:
+        return None
+    return ".".join(str(part) for part in parsed)
+
+
+def agy_powerline_status_line() -> str:
+    if not agy_powerline_installed():
+        return (
+            f"AGY Powerline: not installed (optional; run `{AGY_POWERLINE_INSTALL_COMMAND}`)"
+        )
+    version = agy_powerline_version()
+    current = parse_semver_tuple(version)
+    minimum = parse_semver_tuple(AGY_POWERLINE_MIN_VERSION)
+    if current is not None and minimum is not None and current >= minimum:
+        return f"AGY Powerline: {AGY_POWERLINE_DIR} (v{version})"
+    version_label = f"v{version}" if version else "version unknown"
+    return (
+        f"AGY Powerline: {AGY_POWERLINE_DIR} ({version_label}; expected >= v{AGY_POWERLINE_MIN_VERSION}; "
+        f"run `{AGY_POWERLINE_INSTALL_COMMAND}` to upgrade)"
+    )
+
+
 def ccline_binary() -> Path:
     return CCLINE_HOME / ("ccline.exe" if is_windows() else "ccline")
 
@@ -1941,12 +1985,7 @@ def main() -> int:
         print(f"AGY agents: {AGY_HOME / 'agents'}")
         print(f"AGY instructions: {AGY_HOME / 'GEMINI.md'}")
         print(f"AGY MCP config: {AGY_MCP_CONFIG}")
-        if agy_powerline_installed():
-            print(f"AGY Powerline: {AGY_POWERLINE_DIR}")
-        else:
-            print(
-                f"AGY Powerline: not installed (optional; run `{AGY_POWERLINE_INSTALL_COMMAND}`)"
-            )
+        print(agy_powerline_status_line())
         print()
 
     specs = plan_installs(args, codex_home)
