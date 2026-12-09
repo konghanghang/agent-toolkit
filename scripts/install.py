@@ -47,6 +47,11 @@ CLAUDE_AGENTS_SOURCE = TOOLKIT_ROOT / "claude" / "agents"
 CLAUDE_AGENT_GUARD = CLAUDE_AGENTS_SOURCE / "hooks" / "bash_guard.py"
 CLAUDE_AGENT_REQUIRED_KEYS = ("name", "description", "hooks")
 CLAUDE_SETTINGS = CLAUDE_HOME / "settings.json"
+# Claude Code 用户级 MCP 配置位于 ~/.claude.json，而非 ~/.claude/ 目录内
+CLAUDE_MCP_CONFIG = Path.home() / ".claude.json"
+CLAUDE_PLAYWRIGHT_CONFIG_SOURCE = (
+    TOOLKIT_ROOT / "claude" / "config" / "playwright-mcp.json.template"
+)
 CCLINE_SOURCE = TOOLKIT_ROOT / "claude" / "ccline"
 CCLINE_HOME = CLAUDE_HOME / "ccline"
 CCLINE_MIN_VERSION = "2.0.0"
@@ -861,6 +866,19 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
                     profile, categories["claude_settings"], CLAUDE_SETTINGS_SOURCE,
                     "Claude Code settings fragments",
                 ),
+            )
+        )
+        if not CLAUDE_PLAYWRIGHT_CONFIG_SOURCE.is_file():
+            raise SystemExit(
+                "Claude Code Playwright config template does not exist: "
+                f"{CLAUDE_PLAYWRIGHT_CONFIG_SOURCE}"
+            )
+        specs.append(
+            InstallSpec(
+                CLAUDE_PLAYWRIGHT_CONFIG_SOURCE,
+                CLAUDE_MCP_CONFIG,
+                "Claude Code Playwright MCP config",
+                JSON_MCP_MERGE_STRATEGY,
             )
         )
         if not is_windows():
@@ -2097,6 +2115,7 @@ def main() -> int:
     if installs_claude(args):
         print(f"Claude Code agents: {CLAUDE_HOME / 'agents'}")
         print(f"Claude Code instructions: {CLAUDE_HOME / 'CLAUDE.md'}")
+        print(f"Claude Code MCP config: {CLAUDE_MCP_CONFIG}")
         print(f"ccline config: {CCLINE_HOME / 'config.toml'} (binary >= {CCLINE_MIN_VERSION}: {CCLINE_INSTALL_COMMAND})")
         print()
     if installs_opencode(args):

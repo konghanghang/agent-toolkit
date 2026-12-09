@@ -60,9 +60,25 @@ npm_config_cache = "/absolute/path/to/.local/share/playwright-mcp/npm-cache"
 
 配置后再次运行 `codex mcp list`，新开 Codex 会话或重启客户端，并在 TUI 中用 `/mcp` 确认 Playwright 已启用。
 
+## Claude Code 示例
+
+仅当当前宿主确实是 Claude Code 时使用本节。
+
+先只读检查：
+
+```bash
+node --version
+npx --version
+claude mcp list
+```
+
+使用 `agent-toolkit` 安装（`python3 scripts/install.py --claude-only`，profile 沿用本机记录）会把标准配置合并到用户级 `~/.claude.json` 的 `mcpServers.playwright`，并在 `~/.claude/settings.json` 的 `permissions.deny` 中加入 `mcp__playwright__browser_run_code_unsafe`。手工注册时用 `claude mcp add -s user`，参数与上文通用命令一致，路径写绝对值，并通过 `-e npm_config_cache=<绝对路径>` 设置缓存目录，再手动补上述 deny 规则。
+
+配置后运行 `claude mcp list` 确认，新开 Claude Code 会话后检查浏览器工具是否实际可用。
+
 ## 其他 Agent
 
-Claude Code、OpenCode、Kimi、Grok 或其他宿主按同一边界处理：
+OpenCode、Kimi、Grok 或其他宿主按同一边界处理：
 
 1. 从当前客户端的 `--help`、MCP 设置页或官方文档确认配置入口。
 2. 向用户展示将执行的准确命令或配置 diff、写入范围和可能的下载行为。

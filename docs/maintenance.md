@@ -10,7 +10,7 @@
 | `instructions/` | 各 Agent 共用的全局协作规则源文件，由安装器生成到各平台入口 |
 | `codex/` | Codex custom Agents、MCP 模板与全局 Rules |
 | `opencode/` | OpenCode 配置与 custom Agents；网关和密钥使用 `{env:NAME}` 引用 |
-| `claude/` | Claude Code custom Agents、Bash 守卫 hook、`settings*.json` 设置片段与 ccline 配置 |
+| `claude/` | Claude Code custom Agents、Bash 守卫 hook、`settings*.json` 设置片段、Playwright MCP JSON 模板与 ccline 配置 |
 | `agy/` | Antigravity (AGY) custom Agents 与 Playwright MCP JSON 模板 |
 | `hooks/` | 跨平台受管生命周期 Hook 脚本（如 Grok Bot 通知 Hook） |
 | `common/` | 工作公共运行时、入口脚本和命令模板，不作为 Skill 安装 |

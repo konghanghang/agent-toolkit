@@ -26,7 +26,8 @@
       "Read(~/.ssh/**)",
       "Bash(git * --output*)",
       "Bash(git grep -O*)",
-      "Bash(git grep --open-files-in-pager*)"
+      "Bash(git grep --open-files-in-pager*)",
+      "mcp__playwright__browser_run_code_unsafe"
     ]
   },
   "statusLine": {

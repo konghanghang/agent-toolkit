@@ -1404,7 +1404,7 @@ class ProfileTest(unittest.TestCase):
         specs = install.plan_installs(args)
         expected_labels = {
             "Claude Code skill", "Claude Code agents", "Claude Code instructions",
-            "ccline config", "Claude Code settings",
+            "ccline config", "Claude Code settings", "Claude Code Playwright MCP config",
         }
         if not install.is_windows():
             expected_labels |= {"Grok Bot hook script", "Claude Code Grok Bot hooks"}
@@ -1501,6 +1501,59 @@ class ProfileTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 specs = install.plan_installs(install.parse_args(["--profile", "general", mode]))
                 self.assertFalse([s for s in specs if s.label.startswith("Claude Code")])
+
+    def test_claude_playwright_mcp_follows_claude_scope(self):
+        label = "Claude Code Playwright MCP config"
+        for mode in ([], ["--claude-only"]):
+            with self.subTest(mode=mode):
+                specs = install.plan_installs(install.parse_args(["--profile", "general", *mode]))
+                mcp = [s for s in specs if s.label == label]
+                self.assertEqual(1, len(mcp))
+                self.assertEqual(install.CLAUDE_MCP_CONFIG, mcp[0].target)
+                self.assertEqual(install.JSON_MCP_MERGE_STRATEGY, mcp[0].strategy)
+        for mode in ("--codex-only", "--rules-only", "--agents-only", "--config-only", "--opencode-only", "--agy-only"):
+            with self.subTest(mode=mode):
+                specs = install.plan_installs(install.parse_args(["--profile", "general", mode]))
+                self.assertFalse([s for s in specs if s.label == label])
+
+    def test_claude_playwright_mcp_merges_into_claude_json_and_denies_unsafe_tool(self):
+        target = self.directory / ".claude.json"
+        spec = install.InstallSpec(
+            install.CLAUDE_PLAYWRIGHT_CONFIG_SOURCE, target,
+            "Claude Code Playwright MCP config", install.JSON_MCP_MERGE_STRATEGY,
+        )
+        args = install.parse_args(["--profile", "general", "--claude-only"])
+        state = {"numStartups": 3, "projects": {"/repo": {"allowedTools": []}},
+                 "mcpServers": {"context7": {"type": "http", "url": "https://example.com/mcp"}}}
+        target.write_text(json.dumps(state), encoding="utf-8")
+
+        message, success = install.install_spec(spec, install.parse_args(["--profile", "general", "--claude-only", "--dry-run"]))
+        self.assertTrue(success)
+        self.assertEqual(state, json.loads(target.read_text(encoding="utf-8")))
+
+        message, success = install.install_spec(spec, args)
+        self.assertTrue(success, message)
+        data = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(3, data["numStartups"])
+        self.assertEqual(state["projects"], data["projects"])
+        self.assertEqual(state["mcpServers"]["context7"], data["mcpServers"]["context7"])
+        playwright = data["mcpServers"]["playwright"]
+        self.assertEqual("stdio", playwright["type"])
+        self.assertEqual(
+            ["-y", "@playwright/mcp@0.0.83", "--user-data-dir",
+             str(Path.home() / ".local" / "share" / "playwright-profile")],
+            playwright["args"],
+        )
+        self.assertEqual(
+            str(Path.home() / ".local" / "share" / "playwright-mcp" / "npm-cache"),
+            playwright["env"]["npm_config_cache"],
+        )
+        message, success = install.install_spec(spec, args)
+        self.assertTrue(success)
+        self.assertTrue(message.startswith("OK"))
+
+        fragment = json.loads((install.CLAUDE_SETTINGS_SOURCE / "settings.json").read_text(encoding="utf-8"))
+        self.assertIn("mcp__playwright__browser_run_code_unsafe", fragment["permissions"]["deny"])
 
     def test_claude_agent_validation_requires_guard_and_hooks(self):
         agents = self.directory / "claude-agents"

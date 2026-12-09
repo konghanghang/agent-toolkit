@@ -8,7 +8,7 @@
 
 分类唯一来源为 [`install-profiles.json`](../install-profiles.json)。`general` 用于通用与个人用途；`work` 包含 general + 工作扩展。完整能力清单见 [首页索引](../README.md#能力索引)。
 
-通用组同时安装全部通用 Agents、`git-commit.rules`、`github-readonly.rules` 和 Codex Playwright MCP 配置。工作组额外安装 `work-readonly.rules`、`gitlab-pipeline.rules`，并按所选 Skills 创建 GitLab 与测试库配置模板。平台和组件范围仍由 `--codex-only`、`--claude-only`、`--rules-only` 等参数限制；Claude-only 安装 Claude Code 的 Skills、Agents 和全局协作规则，不写 Codex 配置。
+通用组同时安装全部通用 Agents、`git-commit.rules`、`github-readonly.rules` ，以及 Codex、Claude Code、AGY 的 Playwright MCP 配置。工作组额外安装 `work-readonly.rules`、`gitlab-pipeline.rules`，并按所选 Skills 创建 GitLab 与测试库配置模板。平台和组件范围仍由 `--codex-only`、`--claude-only`、`--rules-only` 等参数限制；Claude-only 安装 Claude Code 的 Skills、Agents、全局协作规则、设置片段和 Playwright MCP 配置，不写 Codex 配置。
 
 首次安装必须显式选择 profile；未选择时只给出提示并退出，不默认安装全量。成功安装后，选择保存在 `~/.local/agent-toolkit/install-profile.json`，后续无 `--profile` 的安装或更新沿用它。记录属于本机当前用户，由不同仓库检出和安装目标共用，不跟随 `--codex-home` 单独变化，也不进入 Git。切换 profile 不自动卸载已有组件。
 
@@ -206,7 +206,7 @@ Claude Code Agents：
 Claude Code 设置与状态栏（ccline）：
 
 ```text
-~/.agent-toolkit/claude/settings.json               # general：只读 Git 权限、敏感文件与 Git 写出拒绝规则、ccline 状态栏
+~/.agent-toolkit/claude/settings.json               # general：只读 Git 权限、敏感文件与 Git 写出拒绝规则、禁用 Playwright browser_run_code_unsafe、ccline 状态栏
 ~/.agent-toolkit/claude/settings.defaults.json      # general：默认值（$schema、署名、推理强度、界面、主题、自动压缩），仅补缺
 ~/.agent-toolkit/claude/settings.work.json          # work：工作工具的权限
   --按键合并--> ~/.claude/settings.json
@@ -221,6 +221,15 @@ Claude Code 设置与状态栏（ccline）：
 ccline 二进制不由安装器下载，最低版本为 `2.0.0`，不设版本上限；v2、v3 及后续版本均接受。新机器先执行 `npm install -g @cometix/ccline`，npm 安装脚本会把二进制放到 `~/.claude/ccline/ccline`，再运行安装器。配置使用 `glyphs = "nerd"`，终端需要 Nerd Font，否则图标显示为 `?`；macOS 可用 `brew install --cask font-jetbrains-mono-nerd-font`，再在终端设置中选择 JetBrainsMono Nerd Font（VS Code 内置终端设置 `terminal.integrated.fontFamily`）。
 
 合并规则（必须一致的片段）：列表（如 `permissions.allow`、`deny`）只追加缺少的条目，保留本机已有条目及顺序；对象逐层合并；其他值缺少时添加、一致时跳过，不同则报告冲突且整个文件不写入；片段之外的键原样保留。从片段删除的条目不会自动从本机移除，需要时手动删除。文件必须是合法 JSON 对象，链接或解析失败时拒绝写入；写入使用原子替换并保留原权限。ccline 二进制不存在时跳过 `statusLine` 和 `subagentStatusLine`，避免状态栏指向不存在的程序，其余设置照常合并；已安装版本低于 `2.0.0` 或无法识别时只提示，不阻断安装。Windows 尚未验证 ccline 命令路径，不写这两个键，需手动配置。`models.toml` 使用 ccline 默认值，`state/` 是运行缓存，`themes/` 为 v1 遗留，均不纳入仓库。
+
+Claude Code Playwright MCP 配置：
+
+```text
+~/.agent-toolkit/claude/config/playwright-mcp.json.template
+  --安全合并--> ~/.claude.json  # 用户级 mcpServers.playwright，与 `claude mcp add -s user` 写入位置一致
+```
+
+`~/.claude.json` 是 Claude Code 的全局状态文件，安装器只合并 `mcpServers.playwright`，其他键和其他 MCP 原样保留，合并规则与 AGY 相同：尚未配置时写入标准 `@playwright/mcp@0.0.83` 配置（`type: stdio`、共享 profile 与 npm 缓存目录）；已有 `playwright` 时保留原有 `command`/`args`，只补齐并校验 `env.npm_config_cache`，值冲突或 JSON 非法时拒绝覆盖。Claude Code 没有 MCP 级的禁用工具字段，`browser_run_code_unsafe` 通过 `claude/settings.json` 的 `permissions.deny` 拒绝；工具审批沿用 Claude Code 默认策略，不额外放行。Claude Code 运行中也会写入该文件，建议在没有活跃会话时安装；安装后用 `claude mcp list` 确认，并新开会话加载。
 
 Codex Agents 使用目录链接，多个 Codex Home 可以共享同一份受版本控制的 Agent 定义。macOS/Linux 使用软链接，Windows 使用 directory junction。目标 `agents/` 已经是真实目录或未知目录链接时，安装器拒绝覆盖；需要纳入统一管理的 Agent 应先放入本仓库的 `codex/agents/`。
 
@@ -473,7 +482,7 @@ Claude Code 存在 `CLAUDE.md` 时不再读取同目录的 `AGENTS.md`，因此�
 - `curl`（Windows 为 `curl.exe`）：`upload-to-easyimage` 的实际上传请求。
 - Pillow：`upload-to-easyimage` 默认远程验证的栅格图片解码依赖；在运行脚本的 Python 环境安装，详见 [EasyImage 依赖说明](../skills/upload-to-easyimage/references/picgo-config.md#脚本依赖)。仅检查配置时不需要。
 - Node.js（含 `npm` / `npx`）：运行 `local-browser-verify` 所需的 Playwright MCP、首次安装 PicGo Core 与 `web-uploader` 插件，以及维护 `ui-ux-pro-max` 外部 Skill；已有 PicGo 配置的日常上传不需要启动 Node.js 或 PicGo。
-- Playwright MCP：`local-browser-verify` 的浏览器驱动；Codex 安装会写入标准 MCP 配置，首次启动时 `npx` 可能联网下载 npm 包。其他 Agent 仍由 Skill 在运行时检查，缺失时先提示并等待用户授权。
+- Playwright MCP：`local-browser-verify` 的浏览器驱动；Codex、Claude Code 与 AGY 安装会写入标准 MCP 配置，首次启动时 `npx` 可能联网下载 npm 包。其他 Agent 仍由 Skill 在运行时检查，缺失时先提示并等待用户授权。
 - PicGo Core 与 `web-uploader` 插件：仅在首次生成或重建 EasyImage 上传配置时需要；上传脚本日常只读取已生成的配置文件。
 - ccline 与 Nerd Font：Claude Code 状态栏；未安装时安装器跳过状态栏设置，见 [安装结果](#安装结果与配置保护)。
 - Hugo：`capture-iminling-draft` 的草稿构建验证。
