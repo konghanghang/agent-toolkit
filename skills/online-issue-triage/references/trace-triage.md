@@ -52,6 +52,11 @@ jms logs --service {service} --namespace test --tail 200
 
 不要搜整个工作区。先按服务定位项目，再在该项目里 `rg`。
 
+版本与配置核验：
+
+- 先对照异常栈/日志中的 `类名:行号` 核验本地代码版本；若本地分支明显滞后或行号对不上，按 `SKILL.md` 的跨仓库安全规则 `fetch` 后优先只读查 `origin/test`（测试）或最新 `origin/release_*`（生产），满足全部安全门禁时再切换工作区分支。
+- 若关键分支依赖 `@Value` / `@ConfigurationProperties` 等配置项，生产排查须联动 `nacos-config-query` 核实国内/海外实际生效值，不以代码默认值代替线上事实。
+
 常见映射参考：
 
 - `references/service-mapping.md`
