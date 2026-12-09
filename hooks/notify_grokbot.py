@@ -72,82 +72,24 @@ def run_cmd(args: list[str]) -> str:
         return ""
 
 
-def session_from_env(tmux: str) -> str | None:
-    # 仅信任当前 hook 所在的 tmux pane，避免在 tmux 外部误读其他活跃会话。
+def pane_path(tmux: str, pane: str) -> str | None:
+    raw = run_cmd([tmux, "display-message", "-p", "-t", pane, "#{pane_current_path}"]).strip()
+    return os.path.realpath(raw) if raw else None
+
+
+def session_from_env(tmux: str, cwd: str) -> tuple[str | None, str]:
+    # 核对事件 cwd 与当前 pane，避免残留的 TMUX_PANE 将事件归到其他会话。
     pane = os.environ.get("TMUX_PANE")
     if not os.environ.get("TMUX") or not pane:
-        return None
-    return run_cmd([tmux, "display-message", "-p", "-t", pane, "#S"]).strip() or None
-
-
-def proc_cwd(lsof: str | None, pid: str) -> str | None:
-    if not lsof:
-        return None
-    for line in run_cmd([lsof, "-a", "-p", pid, "-d", "cwd", "-Fn"]).splitlines():
-        if line.startswith("n"):
-            return os.path.realpath(line[1:])
-    return None
-
-
-def snippets(text: str) -> list[str]:
-    out = []
-    for line in text.splitlines():
-        cleaned = re.sub(r"[\s`*_#>\[\]()|•\-]", "", line)
-        if len(cleaned) >= 8:
-            out.append(cleaned[:16])
-        if len(out) >= 6:
-            break
-    return out
-
-
-def session_from_tree(tmux: str, cwd: str, last: str) -> tuple[str | None, str]:
-    panes = []
-    for line in run_cmd(
-        [tmux, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{window_activity}"]
-    ).splitlines():
-        parts = line.split("\t")
-        if len(parts) == 4:
-            panes.append(parts)
-    children: dict[str, list[tuple[str, str]]] = {}
-    for line in run_cmd(["/bin/ps", "-axo", "pid=,ppid=,command="]).splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3:
-            children.setdefault(parts[1], []).append((parts[0], parts[2]))
-    lsof = find_binary("lsof")
-    want = os.path.realpath(cwd) if cwd else ""
-    hits = []
-    for name, pane_id, pane_pid, act in panes:
-        stack, codex_pids = [pane_pid], []
-        while stack:
-            for pid, cmd in children.get(stack.pop(), []):
-                stack.append(pid)
-                if "codex" in cmd and "app-server" not in cmd and "hook" not in cmd:
-                    codex_pids.append(pid)
-        if codex_pids and want and any(proc_cwd(lsof, p) == want for p in codex_pids):
-            hits.append((name, pane_id, int(act or 0)))
-    if not hits:
-        return None, "no_match"
-    keys = snippets(last)
-    names = {name for name, _, _ in hits}
-    if len(names) == 1 and not keys:
-        return names.pop(), "tree"
-    scores: dict[str, int] = {}
-    for name, pane_id, _ in hits:
-        text = re.sub(r"\s", "", run_cmd([tmux, "capture-pane", "-p", "-J", "-t", pane_id, "-S", "-200"]))
-        scores[name] = max(scores.get(name, 0), sum(k in text for k in keys))
-    best = max(scores.values())
-    top = [name for name, value in scores.items() if value == best]
-    if best > 0 and len(top) == 1:
-        return top[0], "tree+text"
-    acts: dict[str, int] = {}
-    for name, _, act in hits:
-        if name in top:
-            acts[name] = max(acts.get(name, 0), act)
-    ranked = sorted(acts.items(), key=lambda kv: kv[1], reverse=True)
-    now = int(time.time())
-    if ranked and now - ranked[0][1] <= 30 and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 10):
-        return ranked[0][0], "tree+activity"
-    return None, "ambiguous"
+        return None, "env"
+    name = run_cmd([tmux, "display-message", "-p", "-t", pane, "#S"]).strip() or None
+    if not name:
+        return None, "env"
+    current = pane_path(tmux, pane)
+    want = os.path.realpath(cwd)
+    if not current or os.path.commonpath((current, want)) != current:
+        return None, "tmux_pane_cwd_mismatch"
+    return name, "env"
 
 
 def should_debounce(key: str, window_seconds: int) -> bool:
@@ -263,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cwd = str(ev.get("cwd") or "")
+    if not cwd:
+        log(tool_name, event, None, "skip reason=no_cwd")
+        return 0
+
     last = ev.get("last_assistant_message")
     if last is None:
         last = ev.get("last-assistant-message")
@@ -275,9 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         log(tool_name, event, None, "skip reason=no_tmux")
         return 0
 
-    session, how = session_from_env(tmux), "env"
-    if tool_name == "codex" and not session and not os.environ.get("TMUX_PANE"):
-        session, how = session_from_tree(tmux, cwd, last)
+    session, how = session_from_env(tmux, cwd)
     if not session:
         log(tool_name, event, None, f"skip reason={how}")
         return 0
