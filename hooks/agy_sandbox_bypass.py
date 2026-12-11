@@ -9,7 +9,7 @@ import shlex
 import sys
 from pathlib import Path
 
-ALWAYS_BYPASS_BINS = {"ssh", "scp", "gh"}
+ALWAYS_BYPASS_BINS = {"ssh", "scp", "gh", "go"}
 GIT_BYPASS_SUBCOMMANDS = {
     "add",
     "commit",
