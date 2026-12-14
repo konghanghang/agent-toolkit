@@ -8,10 +8,10 @@ description: 经 JumpServer 只读查询 测试环境 K8S 日志。先在 master
 ## 路由
 
 - 测试环境：使用本技能走 JMS；trace ID、ERROR、调用链不改变环境路由。
-- 生产环境：使用 `aliyun-sls-log-query`。
-- 环境不明确：先确认环境，不因 trace ID 默认查生产 SLS。
+- 生产环境常规查询：使用 `aliyun-sls-log-query`；仅当用户明确要求通过 JumpServer / 跳板机 / 日志收集机查归档日志时，使用本技能配合对应 JumpServer 凭证（`--creds`）执行只读查询。
+- 环境不明确：先确认环境，不因 trace ID 默认查生产 SLS，也不自动切换到生产跳板机。
 
-本技能读取 worker 本地盘文件，不读取容器 stdout 或 SLS 索引。
+本技能读取目标宿主机或归档收集机本地盘文件，不读取容器 stdout 或 SLS 索引。
 
 ## 准备
 
@@ -27,9 +27,12 @@ python3 "$AGENT_TOOLKIT_ROOT/common/bootstrap_work.py"
 
 ```bash
 jms login
+jms assets [--filter <keyword>]
 jms pods-safe --service example-flow-service
 jms logs-safe --service example-flow-service --tail 120
 jms nodes
+jms --creds /path/to/prod-jms.json assets
+jms --creds /path/to/prod-jms.json exec --asset example-collector --raw --timeout 180 --command 'ls /logexplorer/2026/01/01/example-service/'
 ```
 
 Windows PowerShell 中优先调用初始化生成的公共 `.cmd` 入口，不直接拼接底层 Python 脚本：
@@ -42,7 +45,28 @@ $AgentToolkitRoot = (Resolve-Path (Join-Path $HOME ".agent-toolkit")).Path
 
 Codex 日常排查优先使用 `pods-safe` / `logs-safe`：两者固定 `test` namespace，校验服务名，且 `logs-safe` 不接受任意文件路径。只有确实需要其他 namespace、指定文件或通用只读命令时才使用原始 `pods` / `logs` / `exec`，并保留审批。
 
-凭证文件：`JMS_DIR/jms-credentials.json`。使用 `nodes`、`pods`、`logs` 或按节点执行时，必须填写 `master_asset`；单独登录和显式按资产执行不要求控制节点配置。脚本在读取凭证和写入 session 前会收紧本机权限：macOS/Linux 使用 `0600` 文件与 `0700` 目录，Windows 使用关闭继承的受保护 ACL，只保留当前用户、`SYSTEM` 和内置管理员：
+凭证文件：默认 `JMS_DIR/jms-credentials.json`（可用 `--creds <path>` 或环境变量 `JMS_CREDENTIALS_FILE` 切换到其他 JumpServer 实例凭证；`pods-safe`/`logs-safe` 不允许覆盖 `--creds`）。使用 `nodes`、`pods`、`logs` 或按节点执行时，必须填写 `master_asset`；单独登录、`assets` 和显式按 `--asset` 执行不要求控制节点配置。脚本在读取凭证和写入 session 前会收紧本机权限：macOS/Linux 使用 `0600` 文件与 `0700` 目录，Windows 使用关闭继承的受保护 ACL，只保留当前用户、`SYSTEM` 和内置管理员。
+
+支持两种认证方式（优先判断 Access Key，未填时走网页账号密码）：
+
+**方式 A：Access Key（HTTP Signature + 批量命令执行 API，推荐用于支持 API Key 的跳板机）**
+
+```json
+{
+  "base_url": "https://<jumpserver-host>",
+  "access_key": "<access-key-id>",
+  "secret_key": "<access-key-secret>",
+  "org_id": "<已授权组织 ID>",
+  "verify_ssl": true,
+  "master_asset": "<已授权控制节点资产，按资产直连时可省略>",
+  "master_system_user": "root",
+  "worker_system_user": "root",
+  "default_namespace": "test",
+  "log_root": "/data/logs/{namespace}"
+}
+```
+
+**方式 B：网页账号密码（Django Web Session + `JMS-KOKO` WebSocket）**
 
 ```json
 {
@@ -50,6 +74,7 @@ Codex 日常排查优先使用 `pods-safe` / `logs-safe`：两者固定 `test` n
   "username": "<username>",
   "password": "<password>",
   "org_id": "<已授权组织 ID>",
+  "verify_ssl": true,
   "master_asset": "<已授权控制节点资产>",
   "master_system_user": "root",
   "worker_system_user": "root",
@@ -58,9 +83,21 @@ Codex 日常排查优先使用 `pods-safe` / `logs-safe`：两者固定 `test` n
 }
 ```
 
-脚本使用 JumpServer 网页登录和 `JMS-KOKO` WebSocket，不依赖 Chrome、`expect` 或本机 `ssh`。密码按 JumpServer 网页协议加密；bootstrap 默认安装 Python `cryptography`，本机 `openssl` 只作为兼容兜底，禁止降级为明文提交。
+> 若目标 JumpServer 使用内网 IP 自签 HTTPS 证书，可显式设置 `"verify_ssl": false`（默认 `true`，不降低默认校验）。
+
+网页登录模式使用 JumpServer 网页协议加密密码，不依赖 Chrome、`expect` 或本机 `ssh`；bootstrap 默认安装 Python `cryptography`，本机 `openssl` 只作为兼容兜底，禁止降级为明文提交。
 
 ## 真实执行路径
+
+### Access Key 模式（HTTP Signature）
+
+1. 使用 `hmac-sha256` 对 `(request-target)`、`accept`、`date` 生成 HTTP Signature 请求头，并附带 `X-JMS-ORG`。
+2. `/api/v1/perms/users/assets/` 与 `/api/v1/perms/users/assets/<id>/system-users/` 发现获授权资产与系统用户。
+3. `POST /api/v1/ops/command-executions/` 提交只读命令，拿到 Celery `task_id`。
+4. 轮询 `GET /api/v1/ops/celery/task/<id>/result/` 至 `SUCCESS`/`FAILURE`。
+5. 通过 `GET /api/v1/ops/celery/task/<id>/log/?mark=<next_mark>` **分页拉取全量日志**直至 `is_end` 或空数据（不翻页只会拿到尾段）。
+
+### 网页账号密码模式（KoKo WebSocket）
 
 1. `/core/auth/login/` 建立 Django Web Session。
 2. `/api/v1/authentication/auth/` 获取 Bearer Token，用于资产与系统用户 API。
@@ -109,15 +146,26 @@ jms logs --service <service> --file app.log
 3. 只连接这些 NODE 对应的 worker。
 4. 读取 `/data/logs/<namespace>/<service>/`，列目录并 tail 较新的日志文件。
 
-### 3. 必要时查看映射或执行只读命令
+### 3. 必要时查看资产/映射或执行只读命令
 
 ```bash
+jms assets [--filter <keyword>]
 jms nodes
 jms exec --node <已确认节点> --command 'ls -lah /data/logs/test'
 jms exec --asset <已授权资产> --system-user <已授权系统用户> --command 'kubectl get pods -n test'
+jms --creds <path> exec --asset <归档收集机资产> --raw --timeout 180 --command 'zgrep -F <锚点> /logexplorer/<YYYY>/<MM>/<DD>/<service>/<file>.gz'
 ```
 
 `exec` 仅允许单条只读命令或只读管道，不允许换行、重定向、命令替换、控制语句或其他 shell 展开。禁止改文件、`rm`、编辑器、重启以及 `kubectl apply/delete/exec/edit`。`service`、`namespace` 和 `file` 只接受不含路径分隔符的安全名称。
+
+### 4. JumpServer 批量命令执行与命令过滤器避坑（含日志收集机）
+
+使用 Access Key 调 `/api/v1/ops/command-executions/` 时，部分跳板机开启了严格命令过滤器，需遵守：
+
+1. **平铺命令，不写循环与变量**：多文件 `zgrep -F <锚点> <f1> <f2>`、`grep -v`/`cut`/`head` 管道通常放行；`for` 循环、shell 函数、变量赋值+`$var`、多行脚本以及嵌套单引号（与 JumpServer `bash -c '...'` 冲突）会被拦截并报「不允许被执行」。此时使用 `jms exec --raw` 直接提交平铺只读命令（命令内用双引号或无引号）。
+2. **先枚举目录再检索**：查归档收集机（如 `/logexplorer/<YYYY>/<MM>/<DD>/<service>/`）前先 `ls` 确认文件命名（小时包/全天包/变体），再按时间窗精确检索，避免盲扫全天。
+3. **控制并发与看进度**：大压缩包 `zgrep` 同时最多 2 路，提交前可用 `ps -eo etime,cmd | grep gzip` 确认无积压；长任务在等待期间 Celery 状态持续 `PENDING`，不能依赖 `/kill/`（多数 JumpServer 版本不可用或返回 403/405）。
+4. **输出清洗与脱敏**：`--raw` 模式会自动分页拉取并剥离 Ansible banner（`任务开始/结束`、`$ <命令>`、`CHANGED | rc=`）及 ANSI 色码；回复中仍须对手机号、姓名、证件/卡号、密钥、加密字段等 PII 信息做脱敏，不整段外贴明文回参。
 
 ## 硬约束
 
@@ -139,7 +187,9 @@ jms exec --asset <已授权资产> --system-user <已授权系统用户> --comma
 | WebSocket 收到 `SSH-` banner | WebSocket 连到了 SSH 端口；检查 `base_url` 和 smart endpoint 的 HTTP(S) 端口 |
 | 配置的控制节点或系统用户不可用 | 停止；不自动更换账号或资产 |
 | Web Terminal 断开或缺结果标记 | 按连接失败处理，不输出 `matches=0` |
-| 找不到资产或 `UNMAPPED` | 用 `jms nodes` 检查授权资产与节点映射 |
+| 找不到资产或 `UNMAPPED` | 用 `jms assets` 或 `jms nodes` 检查授权资产与节点映射 |
+| 自签 HTTPS 报 SSL 校验失败 | 在该实例私有凭证 JSON 中设置 `"verify_ssl": false` |
+| 命令过滤器报「不允许被执行」 | 改用平铺只读命令（去掉循环/变量/嵌套单引号），并加 `--raw` |
 | `MISSING_DIR` | 以 kubectl NODE 为准；该节点当前无对应目录 |
 | 拒绝非只读命令 | 改用 `ls`、`tail`、`grep`、`zcat`、`zgrep`、`kubectl get/describe`。压缩日志用 `zcat` 或 `zgrep`，不要用会解压写文件的 `gzip -d`。命令中不能出现 `&`（含 grep 模式），awk 不能使用 `-i`、`-f`、`-E`、`-l` 等加载脚本或原地改写的参数 |
 

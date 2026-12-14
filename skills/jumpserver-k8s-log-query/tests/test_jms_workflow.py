@@ -842,6 +842,128 @@ class JmsWorkflowTest(unittest.TestCase):
 
             self.assertTrue(jms_dir.is_dir())
 
+    def test_signature_creds_and_headers(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cred_file = Path(tmp_dir) / "prod-jms.json"
+            cred_file.write_text(
+                json.dumps(
+                    {
+                        "base_url": "https://jms.example.invalid",
+                        "access_key": "ak-demo-id",
+                        "secret_key": "sk-demo-secret",
+                        "org_id": "00000000-0000-0000-0000-000000000002",
+                        "verify_ssl": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            creds = self.ops.load_creds(
+                runtime={"jms_dir": tmp_dir}, explicit_path=str(cred_file)
+            )
+            self.assertTrue(self.ops.uses_signature(creds))
+            self.assertIsNotNone(self.ops.ssl_context_for(creds))
+            headers = self.ops.signature_headers(creds, "GET", "/api/v1/perms/users/assets/")
+            self.assertIn('Signature keyId="ak-demo-id"', headers["Authorization"])
+            self.assertIn('algorithm="hmac-sha256"', headers["Authorization"])
+            self.assertEqual(creds["org_id"], headers["X-JMS-ORG"])
+
+    def test_run_remote_signature_mark_pagination_and_raw(self):
+        creds = {
+            "base_url": "https://jms.example.invalid",
+            "access_key": "ak-demo",
+            "secret_key": "sk-demo",
+            "org_id": self.ops.DEFAULT_ORG,
+            "verify_ssl": False,
+        }
+        asset = {"id": "asset-1", "hostname": "collector-01"}
+        calls = []
+
+        def fake_api(_creds, path, method="GET", data=None, token=None):
+            calls.append((method, path))
+            if path == "/api/v1/ops/command-executions/":
+                return 201, {"id": "task-123"}
+            if path == "/api/v1/ops/celery/task/task-123/result/":
+                return 200, {"state": "SUCCESS"}
+            if path == "/api/v1/ops/celery/task/task-123/log/":
+                return 200, {
+                    "data": "任务开始\r\n$ zgrep -F foo /logexplorer/a.gz\r\ncollector-01 | CHANGED | rc=0 >>\r\n\x1b[32mline-1\x1b[0m\r\n",
+                    "mark": "m1",
+                    "is_end": False,
+                }
+            if path == "/api/v1/ops/celery/task/task-123/log/?mark=m1":
+                return 200, {
+                    "data": "line-2\r\n任务结束\r\n",
+                    "mark": "end",
+                    "is_end": True,
+                }
+            raise AssertionError(f"unexpected api path: {path}")
+
+        with patch.object(
+            self.ops,
+            "system_users_for",
+            return_value=[{"id": "su-root", "username": "root", "protocol": "ssh"}],
+        ), patch.object(self.ops, "api_request", side_effect=fake_api), patch.object(
+            self.ops.time, "sleep"
+        ):
+            output = self.ops.run_remote(
+                creds, "", asset, "zgrep -F foo /logexplorer/a.gz", raw=True
+            )
+        self.assertEqual("line-1\nline-2", output)
+        self.assertIn(("GET", "/api/v1/ops/celery/task/task-123/log/?mark=m1"), calls)
+
+    def test_run_remote_signature_command_filter_rejected(self):
+        creds = {
+            "base_url": "https://jms.example.invalid",
+            "access_key": "ak-demo",
+            "secret_key": "sk-demo",
+            "org_id": self.ops.DEFAULT_ORG,
+        }
+        asset = {"id": "asset-1", "hostname": "collector-01"}
+
+        def fake_api(_creds, path, method="GET", data=None, token=None):
+            if path == "/api/v1/ops/command-executions/":
+                return 201, {"id": "task-456"}
+            if path == "/api/v1/ops/celery/task/task-456/result/":
+                return 200, {"state": "SUCCESS"}
+            if path.startswith("/api/v1/ops/celery/task/task-456/log/"):
+                return 200, {"data": "命令不允许被执行", "is_end": True}
+            raise AssertionError(f"unexpected api path: {path}")
+
+        with patch.object(
+            self.ops,
+            "system_users_for",
+            return_value=[{"id": "su-root", "username": "root", "protocol": "ssh"}],
+        ), patch.object(self.ops, "api_request", side_effect=fake_api), patch.object(
+            self.ops.time, "sleep"
+        ), self.assertRaisesRegex(self.ops.JmsError, "命令过滤器拒绝"):
+            self.ops.run_remote(creds, "", asset, "ls /logexplorer", raw=True)
+
+    def test_cmd_assets_filter_and_safe_rejects_creds(self):
+        creds = {
+            "base_url": "https://jms.example.invalid",
+            "access_key": "ak-demo",
+            "secret_key": "sk-demo",
+            "org_id": self.ops.DEFAULT_ORG,
+        }
+        assets = [
+            {"id": "id-1", "hostname": "collector-01", "ip": "10.0.0.10"},
+            {"id": "id-2", "hostname": "k8s-worker-01", "ip": "10.0.0.11"},
+        ]
+        with patch.object(
+            self.ops, "load_runtime_or_exit", return_value={"jms_dir": "/tmp"}
+        ), patch.object(self.ops, "load_creds", return_value=creds), patch.object(
+            self.ops, "list_assets", return_value=assets
+        ), contextlib.redirect_stdout(io.StringIO()) as stdout:
+            code = self.ops.main(["assets", "--filter", "collector"])
+        self.assertEqual(0, code)
+        self.assertIn("collector-01", stdout.getvalue())
+        self.assertNotIn("k8s-worker-01", stdout.getvalue())
+
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            code = self.cli.main(["--creds", "/tmp/prod.json", "pods-safe", "--service", "demo"])
+        self.assertEqual(2, code)
+        self.assertIn("不允许覆盖 --creds", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

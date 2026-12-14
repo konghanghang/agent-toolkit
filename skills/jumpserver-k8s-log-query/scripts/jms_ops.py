@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime as dt
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -62,8 +64,12 @@ READ_ONLY_COMMANDS = {
     "zcat",
     "wc",
     "sort",
+    "uniq",
+    "cut",
+    "tr",
     "awk",
     "cat",
+    "ps",
     "hostname",
     "uname",
     "pwd",
@@ -116,7 +122,13 @@ def jms_dir(runtime: dict[str, Any] | None = None) -> Path:
     return path
 
 
-def creds_path(runtime: dict[str, Any] | None = None) -> Path:
+def creds_path(
+    runtime: dict[str, Any] | None = None,
+    explicit: str | Path | None = None,
+) -> Path:
+    override = explicit or os.environ.get("JMS_CREDENTIALS_FILE")
+    if override:
+        return Path(override).expanduser()
     return jms_dir(runtime) / "jms-credentials.json"
 
 
@@ -124,8 +136,49 @@ def session_path(runtime: dict[str, Any] | None = None) -> Path:
     return jms_dir(runtime) / "jms_session.json"
 
 
-def load_creds(runtime: dict[str, Any] | None = None) -> dict[str, Any]:
-    path = creds_path(runtime)
+def uses_signature(creds: dict[str, Any]) -> bool:
+    return bool(
+        isinstance(creds.get("access_key"), str)
+        and creds["access_key"].strip()
+        and isinstance(creds.get("secret_key"), str)
+        and creds["secret_key"].strip()
+    )
+
+
+def ssl_context_for(creds: dict[str, Any]) -> ssl.SSLContext | None:
+    if creds.get("verify_ssl") is False:
+        return ssl._create_unverified_context()
+    return None
+
+
+def signature_headers(creds: dict[str, Any], method: str, path: str) -> dict[str, str]:
+    """JumpServer HTTP Signature（覆盖 request-target、accept、date）。"""
+    now = dt.datetime.now(dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    accept = "application/json"
+    signing = f"(request-target): {method.lower()} {path}\naccept: {accept}\ndate: {now}"
+    signature = base64.b64encode(
+        hmac.new(
+            str(creds["secret_key"]).encode("utf-8"),
+            signing.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+    ).decode("ascii")
+    return {
+        "Accept": accept,
+        "Date": now,
+        "Authorization": (
+            f'Signature keyId="{creds["access_key"]}",algorithm="hmac-sha256",'
+            f'headers="(request-target) accept date",signature="{signature}"'
+        ),
+        "X-JMS-ORG": creds.get("org_id") or DEFAULT_ORG,
+    }
+
+
+def load_creds(
+    runtime: dict[str, Any] | None = None,
+    explicit_path: str | Path | None = None,
+) -> dict[str, Any]:
+    path = creds_path(runtime, explicit=explicit_path)
     if not path.exists():
         raise JmsError(
             f"找不到凭证文件: {path}\n"
@@ -138,7 +191,12 @@ def load_creds(runtime: dict[str, Any] | None = None) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise JmsError("JumpServer 凭证必须是 JSON 对象")
-    required = ("base_url", "username", "password")
+    if "verify_ssl" in data and not isinstance(data["verify_ssl"], bool):
+        raise JmsError("JumpServer 凭证字段 verify_ssl 必须是布尔值")
+    if uses_signature(data):
+        required: tuple[str, ...] = ("base_url", "access_key", "secret_key")
+    else:
+        required = ("base_url", "username", "password")
     missing = [
         key for key in required
         if not isinstance(data.get(key), str) or not data[key].strip()
@@ -154,6 +212,7 @@ def load_creds(runtime: dict[str, Any] | None = None) -> dict[str, Any]:
     data.setdefault("worker_system_user", DEFAULT_SYSTEM_USER)
     data.setdefault("default_namespace", DEFAULT_NAMESPACE)
     data.setdefault("log_root", DEFAULT_LOG_ROOT)
+    data.setdefault("verify_ssl", True)
     return data
 
 
@@ -198,15 +257,21 @@ def api_request(
     url = creds["base_url"].rstrip("/") + path
     headers = {"Accept": "application/json"}
     body = None
-    if token:
+    if uses_signature(creds):
+        headers.update(signature_headers(creds, method, path))
+    elif token:
         headers["Authorization"] = f"Bearer {token}"
         headers["X-JMS-ORG"] = creds.get("org_id") or DEFAULT_ORG
     if data is not None:
         headers["Content-Type"] = "application/json"
         body = json.dumps(data).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    ctx = ssl_context_for(creds)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        kwargs: dict[str, Any] = {"timeout": 30}
+        if ctx is not None:
+            kwargs["context"] = ctx
+        with urllib.request.urlopen(req, **kwargs) as resp:
             raw = resp.read()
             return resp.status, json.loads(raw) if raw else None
     except urllib.error.HTTPError as exc:
@@ -398,8 +463,12 @@ def web_request(
             "X-JMS-ORG": creds.get("org_id") or DEFAULT_ORG,
         },
     )
+    ctx = ssl_context_for(creds)
     try:
-        with urllib.request.urlopen(request, timeout=30) as resp:
+        kwargs: dict[str, Any] = {"timeout": 30}
+        if ctx is not None:
+            kwargs["context"] = ctx
+        with urllib.request.urlopen(request, **kwargs) as resp:
             return resp.status, resp.read(), resp.geturl()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(), exc.geturl()
@@ -431,6 +500,19 @@ def api_login(creds: dict[str, Any]) -> dict[str, Any]:
 
 
 def login(creds: dict[str, Any], runtime: dict[str, Any] | None = None) -> dict[str, Any]:
+    if uses_signature(creds):
+        status, payload = api_request(creds, "/api/v1/perms/users/assets/?limit=1")
+        if status != 200:
+            raise JmsError(f"JumpServer Access Key 验证失败 HTTP {status}: {payload}")
+        return {
+            "base": creds["base_url"].rstrip("/"),
+            "token": "",
+            "cookies": {},
+            "keyword": "Signature",
+            "date_expired": "never",
+            "username": creds.get("username") or "access-key",
+            "saved_at": time.time(),
+        }
     cookies = web_login(creds)
     payload = api_login(creds)
     if not web_session_valid(creds, cookies):
@@ -449,6 +531,13 @@ def login(creds: dict[str, Any], runtime: dict[str, Any] | None = None) -> dict[
 
 
 def ensure_session(creds: dict[str, Any], runtime: dict[str, Any] | None = None) -> dict[str, Any]:
+    if uses_signature(creds):
+        return {
+            "base": creds["base_url"].rstrip("/"),
+            "token": "",
+            "cookies": {},
+            "keyword": "Signature",
+        }
     session = load_session(runtime)
     if session and session.get("token") and isinstance(session.get("cookies"), dict):
         status, _ = api_request(creds, "/api/v1/users/profile/", token=session["token"])
@@ -939,6 +1028,113 @@ def parse_command_result(text: str, marker: str) -> tuple[str, int] | None:
     return match.group(1), int(match.group(2))
 
 
+def fetch_celery_log(creds: dict[str, Any], task_id: str, max_pages: int = 200) -> str:
+    """按 mark 分页拉取 JumpServer Celery 任务完整日志，避免只拿到尾段。"""
+    chunks: list[str] = []
+    mark = ""
+    for _ in range(max_pages):
+        path = f"/api/v1/ops/celery/task/{task_id}/log/"
+        if mark:
+            path += "?" + urllib.parse.urlencode({"mark": mark})
+        status, payload = api_request(creds, path)
+        if status >= 400 or not isinstance(payload, dict):
+            break
+        data = payload.get("data")
+        if isinstance(data, str) and data:
+            chunks.append(data)
+        next_mark = str(payload.get("mark") or "")
+        is_end = bool(payload.get("is_end"))
+        if is_end or not next_mark or next_mark == mark or next_mark == "end":
+            break
+        mark = next_mark
+    return "".join(chunks)
+
+
+def strip_ansible_banner(text: str) -> str:
+    """剥离 JumpServer 批量命令执行输出中的 ANSI 色码与 Ansible 包装行。"""
+    cleaned = strip_terminal_controls(text).replace("\r\n", "\n").replace("\r", "\n")
+    kept: list[str] = []
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith(("任务开始", "任务结束", "$ ", "PLAY ", "TASK ")):
+            continue
+        if re.match(r"^-+\s*(?:任务开始|任务结束)\s*-+$", stripped):
+            continue
+        if re.match(r"^\S+\s+\|\s+(?:CHANGED|SUCCESS|FAILED|UNREACHABLE)\s+\|\s+rc=\d+", stripped):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def run_remote_signature(
+    creds: dict[str, Any],
+    token: str,
+    asset: dict[str, Any],
+    command: str,
+    timeout: int = 55,
+    system_user_name: str = DEFAULT_SYSTEM_USER,
+    raw: bool = False,
+) -> str:
+    """通过 Access Key 调 JumpServer 批量命令执行 API，不依赖网页 Session 和 KoKo。"""
+    users = system_users_for(creds, token, asset["id"])
+    system_user = pick_system_user(users, system_user_name)
+    marker = "" if raw else "__JMS_RESULT_" + secrets.token_hex(16) + "__"
+    submitted = command if raw else command_wrapper(command, marker)
+    status, payload = api_request(
+        creds,
+        "/api/v1/ops/command-executions/",
+        "POST",
+        {
+            "command": submitted,
+            "run_as": system_user["id"],
+            "hosts": [asset["id"]],
+        },
+    )
+    if status >= 400 or not isinstance(payload, dict) or not payload.get("id"):
+        raise JmsError(f"提交 JumpServer 命令失败 HTTP {status}: {payload}")
+    task_id = str(payload["id"])
+    deadline = time.monotonic() + timeout
+    state: str | None = None
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        _state_status, state_payload = api_request(
+            creds, f"/api/v1/ops/celery/task/{task_id}/result/"
+        )
+        state = state_payload.get("state") if isinstance(state_payload, dict) else None
+        if state in {"SUCCESS", "FAILURE"}:
+            break
+    if state not in {"SUCCESS", "FAILURE"}:
+        raise JmsError(
+            f"在 {asset.get('hostname')} 执行只读命令超时 (task_id={task_id}, state={state})"
+        )
+    full_log = fetch_celery_log(creds, task_id)
+    if "不允许被执行" in full_log:
+        raise JmsError(
+            f"JumpServer 命令过滤器拒绝执行: asset={asset.get('hostname')}；"
+            "请改用平铺只读命令（避免循环/变量/嵌套单引号），必要时加 --raw"
+        )
+    if raw:
+        if state == "FAILURE":
+            raise JmsError(
+                f"远程只读命令执行失败: asset={asset.get('hostname')} state=FAILURE"
+            )
+        return strip_ansible_banner(full_log)
+    result = parse_command_result(full_log, marker)
+    if result is None:
+        raise JmsError(
+            f"在 {asset.get('hostname')} 执行只读命令未收到完整结果标记 (state={state})；"
+            "若跳板机命令过滤器拦截了包装脚本，可改用 --raw 执行平铺只读命令"
+        )
+    remote_output, remote_rc = result
+    if remote_rc != 0:
+        raise JmsError(
+            f"远程只读命令执行失败: asset={asset.get('hostname')} remote_rc={remote_rc}"
+        )
+    return remote_output
+
+
 def run_remote(
     creds: dict[str, Any],
     token: str,
@@ -948,9 +1144,20 @@ def run_remote(
     system_user_name: str = DEFAULT_SYSTEM_USER,
     cookies: dict[str, str] | None = None,
     trusted_internal: bool = False,
+    raw: bool = False,
 ) -> str:
     if not trusted_internal and not is_read_only_command(command):
         raise JmsError(f"拒绝执行非只读命令: {command}")
+    if uses_signature(creds):
+        return run_remote_signature(
+            creds,
+            token,
+            asset,
+            command,
+            timeout=timeout,
+            system_user_name=system_user_name,
+            raw=raw,
+        )
     users = system_users_for(creds, token, asset["id"])
     system_user = pick_system_user(users, system_user_name)
     web_cookies = cookies or active_web_cookies(token)
@@ -1255,18 +1462,39 @@ def print_logs(payload: dict[str, Any]) -> None:
         print(redact_sensitive_output(item.get("output") or ""))
 
 
-def cmd_login(_args: argparse.Namespace) -> int:
+def cmd_login(args: argparse.Namespace) -> int:
     runtime = load_runtime_or_exit(__file__)
-    creds = load_creds(runtime)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
     session = login(creds, runtime)
-    print(f"login_ok user={session.get('username')} expired={session.get('date_expired')}")
-    print(f"session={session_path(runtime)}")
+    print(
+        f"login_ok mode={session.get('keyword')} user={session.get('username')} "
+        f"expired={session.get('date_expired')}"
+    )
+    if not uses_signature(creds):
+        print(f"session={session_path(runtime)}")
     return 0
 
 
-def cmd_nodes(_args: argparse.Namespace) -> int:
+def cmd_assets(args: argparse.Namespace) -> int:
     runtime = load_runtime_or_exit(__file__)
-    creds = load_creds(runtime)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
+    session = ensure_session(creds, runtime)
+    assets = list_assets(creds, session["token"])
+    keyword = (getattr(args, "filter", None) or "").strip().lower()
+    print(f"{'HOSTNAME':<32} {'IP':<16} ID")
+    for asset in sorted(assets, key=lambda item: str(item.get("hostname") or "")):
+        hostname = str(asset.get("hostname") or "")
+        ip = str(asset.get("ip") or "")
+        asset_id = str(asset.get("id") or "")
+        if keyword and keyword not in hostname.lower() and keyword not in ip.lower():
+            continue
+        print(f"{hostname:<32} {ip:<16} {asset_id}")
+    return 0
+
+
+def cmd_nodes(args: argparse.Namespace) -> int:
+    runtime = load_runtime_or_exit(__file__)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
     master_asset_hint(creds)
     session = ensure_session(creds, runtime)
     assets = list_assets(creds, session["token"])
@@ -1285,7 +1513,7 @@ def cmd_nodes(_args: argparse.Namespace) -> int:
 def cmd_pods(args: argparse.Namespace) -> int:
     service = validate_remote_component(args.service, "service")
     runtime = load_runtime_or_exit(__file__)
-    creds = load_creds(runtime)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
     master_asset_hint(creds)
     session = ensure_session(creds, runtime)
     assets = list_assets(creds, session["token"])
@@ -1304,7 +1532,7 @@ def cmd_logs(args: argparse.Namespace) -> int:
         validate_remote_component(args.file, "file") if args.file is not None else None
     )
     runtime = load_runtime_or_exit(__file__)
-    creds = load_creds(runtime)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
     master_asset_hint(creds)
     session = ensure_session(creds, runtime)
     assets = list_assets(creds, session["token"])
@@ -1332,7 +1560,7 @@ def cmd_exec(args: argparse.Namespace) -> int:
     if not hint:
         raise JmsError("请指定 --asset 或 --node")
     runtime = load_runtime_or_exit(__file__)
-    creds = load_creds(runtime)
+    creds = load_creds(runtime, explicit_path=getattr(args, "creds", None))
     if args.node and not args.asset:
         master_asset_hint(creds)
     session = ensure_session(creds, runtime)
@@ -1342,26 +1570,35 @@ def cmd_exec(args: argparse.Namespace) -> int:
         asset = resolve_node_asset(assets, args.node, mapping)
     else:
         asset = resolve_asset(assets, hint)
+    raw_mode = bool(getattr(args, "raw", False))
+    command_to_run = args.command if raw_mode else remote_script(args.command)
     output = run_remote(
         creds,
         session["token"],
         asset,
-        remote_script(args.command),
+        command_to_run,
+        timeout=getattr(args, "timeout", 55) or 55,
         system_user_name=args.system_user or DEFAULT_SYSTEM_USER,
         cookies=session["cookies"],
         trusted_internal=True,
+        raw=raw_mode,
     )
-    print(redact_sensitive_output(extract_remote(output)))
+    rendered = output if raw_mode else extract_remote(output)
+    print(redact_sensitive_output(rendered))
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="经 JumpServer 定位 test 命名空间的服务，并读取 worker 上 /data/logs/<ns>/<svc>",
+        description="经 JumpServer 定位服务节点、枚举授权资产并执行只读日志查询",
     )
+    parser.add_argument("--creds", help="显式指定 JumpServer 凭证 JSON 路径（默认 JMS_DIR/jms-credentials.json）")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("login", help="建立并验证 API Token 与 Web Session")
+    sub.add_parser("login", help="建立并验证 API Token / Web Session，或验证 Access Key")
+
+    p_assets = sub.add_parser("assets", help="列出当前账号在 JumpServer 获授权的资产")
+    p_assets.add_argument("--filter", help="按主机名或 IP 过滤")
 
     p_pods = sub.add_parser("pods", help="只在 master 上定位服务所在节点")
     p_pods.add_argument("--service", required=True)
@@ -1378,6 +1615,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec.add_argument("--node", help="kubectl 节点名，例如 k8s-work1")
     p_exec.add_argument("--command", required=True)
     p_exec.add_argument("--system-user", default=DEFAULT_SYSTEM_USER)
+    p_exec.add_argument("--timeout", type=int, default=55, help="远程命令等待超时秒数（默认 55）")
+    p_exec.add_argument(
+        "--raw",
+        action="store_true",
+        help="Access Key 模式下直接提交平铺命令（不包多行脚本，避开严格命令过滤器）",
+    )
 
     sub.add_parser("nodes", help="列出 kubectl 节点与 JumpServer 资产的对应关系")
     return parser
@@ -1389,6 +1632,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "login":
             return cmd_login(args)
+        if args.cmd == "assets":
+            return cmd_assets(args)
         if args.cmd == "nodes":
             return cmd_nodes(args)
         if args.cmd == "pods":

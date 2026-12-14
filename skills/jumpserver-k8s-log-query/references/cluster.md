@@ -4,10 +4,11 @@
 
 ## 先核对实例能力
 
-- 从实际 JumpServer 版本和授权范围确认 API、网页登录和 Web Terminal 是否可用。
-- 资产与系统用户从当前账号获授权的接口发现，不照抄其他环境的资产 ID。
+- 从实际 JumpServer 版本和授权范围确认认证方式：支持 Access Key（HTTP Signature + `/api/v1/ops/command-executions/`）时优先走 API 批量执行；否则走网页登录 + KoKo WebSocket。
+- 资产与系统用户从当前账号获授权的接口发现（`jms assets`），不照抄其他环境的资产 ID。
+- 内网 IP 自签 HTTPS 的 JumpServer 仅在该实例的本机私有凭证中配置 `"verify_ssl": false`，不全局关闭 TLS 校验。
 - WebSocket 使用配置 `base_url` 或 smart endpoint 的 HTTP(S) 端口；SSH 端口不用于 WebSocket。
-- 成功认证须同时获得 API Token 和有效 Web Session。API 成功、HTTP 302、终端回显和远程命令完成是不同证据。
+- 网页模式成功认证须同时获得 API Token 和有效 Web Session；API 批量执行模式须拉取 Celery `mark` 分页全量日志并检查命令过滤器拦截。
 
 ## 本机配置
 
