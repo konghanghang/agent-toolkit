@@ -211,6 +211,29 @@ class JmsWorkflowTest(unittest.TestCase):
         self.assertFalse(
             self.ops.is_read_only_command("sort --compress-program=python3 /tmp/input")
         )
+        # 逐段均只读的复合命令、2>/dev/null 抑制及含敏感词的路径应放行
+        for allowed in (
+            "ls -la /data/work /data/work/repos/customer-service-knowledge-base",
+            "docker ps; cat /tmp/a.json; cat /tmp/b.yaml",
+            "ls -la /data/logs/test; tail -n 30 /data/logs/test/current 2>/dev/null || ls -lt /data/logs/test",
+            "grep -E '401|403' /data/logs/test/app.log && head -n 5 /data/logs/test/app.log",
+            "tail -n 20 /data/logs/test/a.log 2>/dev/null; pwd",
+        ):
+            self.assertTrue(self.ops.is_read_only_command(allowed), allowed)
+        # 复合命令混入写操作、非法操作符或非 2>/dev/null 重定向必须拒绝
+        for rejected in (
+            "ls /data/logs/test; rm -rf /data/logs/test",
+            "ls /data/logs/test || touch /tmp/x",
+            "docker ps && systemctl restart docker",
+            "ls /data/logs/test ;; pwd",
+            "(ls /data/logs/test)",
+            "; ls /data/logs/test",
+            "ls /data/logs/test ||",
+            "tail -n 2 > /dev/null",
+            "ls /data/logs/test 2>/dev/null/tmp",
+            "awk '{print > \"/tmp/x\"}' /data/logs/test/app.log",
+        ):
+            self.assertFalse(self.ops.is_read_only_command(rejected), rejected)
 
     def test_remote_components_reject_paths_and_shell_syntax(self):
         self.assertEqual(

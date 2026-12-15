@@ -89,13 +89,9 @@ READ_ONLY_MULTI_COMMANDS = {
     "nerdctl": {"ps"},
     "docker": {"ps"},
 }
-FORBIDDEN_RE = re.compile(
-    r"\b(rm|mv|cp|touch|mkdir|rmdir|ln|truncate|tee|install|dd|chmod|chown|chgrp|"
-    r"mkfs|umount|reboot|shutdown|systemctl|service|kill|pkill|killall|"
-    r"kubectl\s+(delete|apply|patch|create|replace|scale|rollout|exec|edit)|"
-    r"vi|vim|nano)\b",
-    re.I,
-)
+ALLOWED_CHAIN_OPERATORS = {"|", ";", "&&", "||"}
+SHELL_OPERATOR_CHARS = set(";|&()")
+SAFE_STDERR_NULL_RE = re.compile(r"(?<!\S)2>/dev/null(?=$|\s|[;|&])")
 UNSAFE_FIND_ACTION_RE = re.compile(
     r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)(?:\s|$)"
 )
@@ -683,26 +679,51 @@ def validate_remote_component(value: str, label: str) -> str:
     return value
 
 
+def _split_read_only_segments(command: str) -> list[list[str]] | None:
+    """按安全连接符拆分复合命令，并拒绝未豁免的重定向与控制操作符。"""
+    normalized = SAFE_STDERR_NULL_RE.sub("", command)
+    if any(token in normalized for token in ("<", ">")):
+        return None
+    lexer = shlex.shlex(normalized, posix=True, punctuation_chars=";|&()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+
+    segments: list[list[str]] = []
+    current: list[str] = []
+    for token in tokens:
+        if token in ALLOWED_CHAIN_OPERATORS:
+            if not current:
+                return None
+            segments.append(current)
+            current = []
+            continue
+        if token and all(ch in SHELL_OPERATOR_CHARS for ch in token):
+            return None
+        current.append(token)
+    if not current:
+        return None
+    segments.append(current)
+    return segments
+
+
 def is_read_only_command(command: str) -> bool:
     stripped = command.strip()
     if not stripped:
         return False
-    if FORBIDDEN_RE.search(stripped) or UNSAFE_FIND_ACTION_RE.search(stripped):
-        return False
-    if any(token in stripped for token in ("\n", "\r", ";", "&", "||", "`", "$(", "<", ">")):
+    if any(token in stripped for token in ("\n", "\r", "`", "$(")):
         return False
     if re.search(r"\b(system|getline)\s*\(", stripped, re.I):
         return False
-    chunks = [chunk.strip() for chunk in stripped.split("|") if chunk.strip()]
-    if not chunks:
+    segments = _split_read_only_segments(stripped)
+    if not segments:
         return False
-    for chunk in chunks:
-        try:
-            argv = shlex.split(chunk, posix=True)
-        except ValueError:
-            return False
-        if not argv:
-            return False
+    for argv in segments:
         executable = argv[0]
         if executable in READ_ONLY_MULTI_COMMANDS:
             if len(argv) < 2 or argv[1] not in READ_ONLY_MULTI_COMMANDS[executable]:

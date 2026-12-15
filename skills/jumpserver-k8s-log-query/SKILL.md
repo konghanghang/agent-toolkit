@@ -156,7 +156,7 @@ jms exec --asset <已授权资产> --system-user <已授权系统用户> --comma
 jms --creds <path> exec --asset <归档收集机资产> --raw --timeout 180 --command 'zgrep -F <锚点> /logexplorer/<YYYY>/<MM>/<DD>/<service>/<file>.gz'
 ```
 
-`exec` 仅允许单条只读命令或只读管道，不允许换行、重定向、命令替换、控制语句或其他 shell 展开。禁止改文件、`rm`、编辑器、重启以及 `kubectl apply/delete/exec/edit`。`service`、`namespace` 和 `file` 只接受不含路径分隔符的安全名称。
+`exec` 允许单条只读命令、只读管道，以及由 `;`、`&&`、`||` 连接的逐段只读复合命令（允许无害的 `2>/dev/null` 错误抑制）；不允许换行、其他重定向、单 `&` 后台执行、子 shell、命令替换或控制语句。禁止改文件、`rm`、编辑器、重启以及 `kubectl apply/delete/exec/edit`。`service`、`namespace` 和 `file` 只接受不含路径分隔符的安全名称。
 
 ### 4. JumpServer 批量命令执行与命令过滤器避坑（含日志收集机）
 
@@ -191,7 +191,7 @@ jms --creds <path> exec --asset <归档收集机资产> --raw --timeout 180 --co
 | 自签 HTTPS 报 SSL 校验失败 | 在该实例私有凭证 JSON 中设置 `"verify_ssl": false` |
 | 命令过滤器报「不允许被执行」 | 改用平铺只读命令（去掉循环/变量/嵌套单引号），并加 `--raw` |
 | `MISSING_DIR` | 以 kubectl NODE 为准；该节点当前无对应目录 |
-| 拒绝非只读命令 | 改用 `ls`、`tail`、`grep`、`zcat`、`zgrep`、`kubectl get/describe`。压缩日志用 `zcat` 或 `zgrep`，不要用会解压写文件的 `gzip -d`。命令中不能出现 `&`（含 grep 模式），awk 不能使用 `-i`、`-f`、`-E`、`-l` 等加载脚本或原地改写的参数 |
+| 拒绝非只读命令 | 改用 `ls`、`tail`、`grep`、`zcat`、`zgrep`、`kubectl get/describe`（可用 `|`、`;`、`&&`、`||` 组合逐段只读命令，并允许 `2>/dev/null`）。压缩日志用 `zcat` 或 `zgrep`，不要用会解压写文件的 `gzip -d`。禁止单 `&` 后台执行、其他重定向及子 shell，awk 不能使用 `-i`、`-f`、`-E`、`-l` 等加载脚本或原地改写的参数 |
 
 环境对照与能力确认方法见 [references/cluster.md](references/cluster.md)。
 
