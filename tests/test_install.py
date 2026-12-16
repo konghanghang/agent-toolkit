@@ -111,13 +111,13 @@ class InstallTest(unittest.TestCase):
             specs = install.plan_installs(args, custom_home)
 
         config_specs = [
-            spec for spec in specs if spec.label == "Codex Playwright MCP config"
+            spec for spec in specs if spec.label == "Codex agent defaults and Playwright MCP config"
         ]
         self.assertEqual(1, len(config_specs))
         self.assertEqual(custom_home / "config.toml", config_specs[0].target)
         self.assertEqual(install.TOML_MERGE_STRATEGY, config_specs[0].strategy)
 
-    def test_config_only_plans_only_playwright_config_for_custom_home(self) -> None:
+    def test_config_only_plans_shared_config_for_custom_home(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             custom_home = Path(temp_dir)
             args = install.parse_args(
@@ -127,8 +127,52 @@ class InstallTest(unittest.TestCase):
             specs = install.plan_installs(args, custom_home)
 
         self.assertEqual(1, len(specs))
-        self.assertEqual("Codex Playwright MCP config", specs[0].label)
+        self.assertEqual("Codex agent defaults and Playwright MCP config", specs[0].label)
         self.assertEqual(custom_home / "config.toml", specs[0].target)
+
+    def test_agent_defaults_for_both_profiles(self) -> None:
+        for profile in ("general", "work"):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                args = install.parse_args(["--profile", profile, "--codex-home", directory])
+                specs = install.plan_installs(args, home)
+                spec, = [s for s in specs if s.target == home / "config.toml"]
+                message, ok = install.install_spec(spec, args)
+                self.assertTrue(ok, message)
+                content = spec.target.read_text(encoding="utf-8")
+                self.assertIn("[agents]\nenabled = true\nmax_threads = 6\nmax_depth = 1", content)
+                self.assertIn("[features]\nmulti_agent_v2 = true", content)
+                self.assertNotIn("multi_agent =", content)
+
+    def test_agent_defaults_preserve_local_settings(self) -> None:
+        original = "[agents]\nmax_threads = 3 # local\nmax_depth = 2\n[features]\ngoals = true\n"
+        merged = install.merge_agent_defaults(original)
+        self.assertIn("enabled = true", merged)
+        self.assertIn("max_threads = 3 # local\nmax_depth = 2", merged)
+        self.assertIn("multi_agent_v2 = true\ngoals = true", merged)
+        self.assertEqual(merged, install.merge_agent_defaults(merged))
+        for setting in (
+            "[agents]\nenabled = false",
+            "[features]\nmulti_agent = false",
+            "[features]\nmulti_agent_v2 = false",
+            "[features.multi_agent_v2]\nenabled = false",
+        ):
+            with self.subTest(setting=setting):
+                result = install.merge_agent_defaults(setting + "\n")
+                self.assertIn(setting, result)
+                self.assertNotIn("multi_agent_v2 = true", result)
+
+    def test_agent_defaults_conflict_leaves_playwright_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            args = install.parse_args(["--config-only", "--codex-home", directory])
+            spec = install.plan_installs(args, home)[0]
+            original = "agents = { max_threads = 2 }\n"
+            spec.target.write_text(original, encoding="utf-8")
+            message, ok = install.install_spec(spec, args)
+            self.assertFalse(ok, message)
+            self.assertIn("CONFLICT", message)
+            self.assertEqual(original, spec.target.read_text(encoding="utf-8"))
 
     def test_playwright_config_install_creates_expanded_private_config(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

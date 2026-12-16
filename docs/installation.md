@@ -45,7 +45,7 @@ python3 scripts/install.py --dry-run
 
 ## 安装器管理范围
 
-`scripts/install.py` 只负责 Skill、Agent 和 Rule 的链接或复制，以及 Codex MCP 配置的安全合并；它不创建公共虚拟环境，也不安装 Python 包。需要使用工作组的 工作公共入口或依赖公共运行时的 Skill 时，再运行 `common/bootstrap_work.py`；它会创建 `.venv` 并从 `requirements.txt` 安装 Python 依赖。
+`scripts/install.py` 只负责 Skill、Agent 和 Rule 的链接或复制，以及 Codex 多 Agent 和 MCP 配置的安全合并；它不创建公共虚拟环境，也不安装 Python 包。需要使用工作组的 工作公共入口或依赖公共运行时的 Skill 时，再运行 `common/bootstrap_work.py`；它会创建 `.venv` 并从 `requirements.txt` 安装 Python 依赖。
 
 以下以通用安装为例；工作电脑改为 `--profile work`。安装脚本会：
 
@@ -53,7 +53,7 @@ python3 scripts/install.py --dry-run
 2. 将 Skill 通过目录链接安装到 `~/.agents/skills/`。
 3. 校验 `codex/agents/*.toml` 的必要字段，并将整个目录链接到 `~/.codex/agents/`。
 4. 将当前 profile 的 `codex/rules/*.rules` 原子复制到 `~/.codex/rules/`，并生成 `~/.codex/AGENTS.md` 全局协作规则（默认 Home 只含通用规则）。
-5. 把标准 Playwright MCP 审批、禁用工具和缓存目录安全合并到 `~/.codex/config.toml`，保留其他本机配置。
+5. 把 Codex 多 Agent 默认值和标准 Playwright MCP 审批、禁用工具和缓存目录安全合并到 `~/.codex/config.toml`，保留其他本机配置。
 6. 校验 `opencode/agents/*.md` 的 frontmatter，并把 `opencode/agents/` 链接到 `~/.config/opencode/agents/`。OpenCode 配置安装到 `~/.config/opencode/opencode.json`：macOS/Linux 使用文件链接，Windows 使用受管副本，无需文件符号链接权限。
 7. 将 Skill 通过目录链接安装到 `~/.claude/skills/`；校验 `claude/agents/*.md` 及其 Bash 守卫，并把 `claude/agents/` 链接到 `~/.claude/agents/`；生成只含通用规则的 `~/.claude/CLAUDE.md`。
 8. 安装内容包含 `verify-test-db` 时，在缺失的情况下创建私有的 `~/.local/agent-toolkit/work/test-db/profiles.json` 模板；已有文件绝不覆盖。
@@ -81,7 +81,7 @@ Windows 的依赖检查、PowerShell 命令和入口行为见 [Windows 指南](w
 --rules-only       只安装 Codex Rules
 --agents-only      只安装 Codex Agents
 --opencode-only    只安装 OpenCode 配置和 Agents
---config-only      只安装受管的 Codex Playwright MCP 配置
+--config-only      只合并 Codex 多 Agent 默认值和 Playwright MCP 配置
 --codex-home PATH  将 Agents、Rules 和受管配置安装到指定的现有 Codex Home
 --skill NAME       只处理指定 Skill，可重复使用
 --replace-managed  替换指向旧工具箱或旧目录结构的受管链接
@@ -184,7 +184,13 @@ Codex Rules：
 
 Grok Build 不单独安装规则：其 Claude 兼容扫描（`compat.claude.agents`，默认开启）会读取 `~/.claude/CLAUDE.md`，因此装了 Claude Code 规则即同时生效，内容同样只含通用规则。不要再写入 `~/.grok/rules/`，否则两份同时加载。关闭该兼容项或未安装 Claude Code 规则时 Grok 读不到全局规则。在任意目录运行 `grok inspect`，Project Instructions 中出现 `~/.claude/CLAUDE.md`（macOS 可能显示为 `Claude.md`）即已加载；本机 Grok 1.0.92 已验证。
 
-Codex Playwright MCP 配置：
+### Codex 多 Agent 和 Playwright MCP 配置
+
+`general` 和 `work` 都使用 `codex/config/agents.defaults.toml`。完整安装、`--codex-only` 和 `--config-only` 将默认值与 Playwright 配置一次性合并到目标 Codex Home。`--agents-only` 只安装角色目录。解析 TOML 使用 Python 3.11+ 标准库，较早版本需安装 `tomli`。
+
+新配置启用 `agents.enabled` 和 `features.multi_agent_v2`，默认 `max_threads = 6`、`max_depth = 1`。已有值优先，包括显式关闭的 V2 和表形式的 V2 配置。若 `agents.enabled` 或旧版 `features.multi_agent` 显式为 `false`，跳过整组多 Agent 默认值。安装器不新增或删除旧开关。无法安全补齐的内联表会报告冲突，整个配置文件保持原样。
+
+使用后台服务时，可通过 `/daemon` 重启服务加载新配置。
 
 ```text
 ~/.agent-toolkit/codex/config/playwright-mcp.toml.template
@@ -192,7 +198,7 @@ Codex Playwright MCP 配置：
   --安全合并--> <custom-codex-home>/config.toml
 ```
 
-安装器只管理 `[mcp_servers.playwright]` 下的 `default_tools_approval_mode`、`disabled_tools`，以及 `[mcp_servers.playwright.env]` 下的 `npm_config_cache`。模板中的包版本是 `@playwright/mcp@0.0.83`。Playwright 尚未配置时会写入完整标准配置，包含这个版本；已经配置时保留原有 `command`、`args`、其他 MCP 和权限设置，不会把已有的 `@latest` 或其他版本改掉。受管字段存在不同值时停止并报告冲突，不静默覆盖本机选择。新建 `config.toml` 在 macOS/Linux 使用 `0600` 权限，在 Windows 将 ACL 收紧到当前用户、SYSTEM 和 Administrators；更新已有文件时保留原有 POSIX 权限或 Windows ACL。
+Playwright 部分只管理 `[mcp_servers.playwright]` 下的 `default_tools_approval_mode`、`disabled_tools`，以及 `[mcp_servers.playwright.env]` 下的 `npm_config_cache`。模板中的包版本是 `@playwright/mcp@0.0.83`。Playwright 尚未配置时会写入完整标准配置，包含这个版本；已经配置时保留原有 `command`、`args`、其他 MCP 和权限设置，不会把已有的 `@latest` 或其他版本改掉。受管字段存在不同值时停止并报告冲突，不静默覆盖本机选择。新建 `config.toml` 在 macOS/Linux 使用 `0600` 权限，在 Windows 将 ACL 收紧到当前用户、SYSTEM 和 Administrators；更新已有文件时保留原有 POSIX 权限或 Windows ACL。
 
 Claude Code Agents：
 

@@ -37,6 +37,7 @@ CODEX_RULES_SOURCE = TOOLKIT_ROOT / "codex" / "rules"
 # Shared by every agent; only the generated target lives in a Codex home.
 INSTRUCTIONS_SOURCE = TOOLKIT_ROOT / "instructions"
 LEGACY_INSTRUCTIONS_SOURCE = TOOLKIT_ROOT / "codex" / "instructions"
+CODEX_AGENT_DEFAULTS = TOOLKIT_ROOT / "codex" / "config" / "agents.defaults.toml"
 CODEX_PLAYWRIGHT_CONFIG_SOURCE = (
     TOOLKIT_ROOT / "codex" / "config" / "playwright-mcp.toml.template"
 )
@@ -625,7 +626,7 @@ def selected_instructions(profile: str, categories: dict[str, str]) -> tuple[Pat
     return selected_profile_files(profile, categories, INSTRUCTIONS_SOURCE, "Codex instructions")
 
 
-def installs_codex_playwright_config(args: argparse.Namespace) -> bool:
+def installs_codex_config(args: argparse.Namespace) -> bool:
     return (
         not args.claude_only
         and not args.rules_only
@@ -689,7 +690,7 @@ def installs_codex_configuration(args: argparse.Namespace) -> bool:
         installs_codex_rules(args)
         or installs_codex_agents(args)
         or installs_codex_instructions(args)
-        or installs_codex_playwright_config(args)
+        or installs_codex_config(args)
     )
 
 
@@ -785,9 +786,12 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
             )
         )
 
-    if installs_codex_playwright_config(args):
+    if installs_codex_config(args):
         if codex_home is None:
             codex_home, _ = resolve_codex_home(args)
+        load_toml_parser()
+        if not CODEX_AGENT_DEFAULTS.is_file():
+            raise SystemExit(f"Codex agent defaults do not exist: {CODEX_AGENT_DEFAULTS}")
         if not CODEX_PLAYWRIGHT_CONFIG_SOURCE.is_file():
             raise SystemExit(
                 "Codex Playwright config template does not exist: "
@@ -797,7 +801,7 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
             InstallSpec(
                 CODEX_PLAYWRIGHT_CONFIG_SOURCE,
                 codex_home / "config.toml",
-                "Codex Playwright MCP config",
+                "Codex agent defaults and Playwright MCP config",
                 TOML_MERGE_STRATEGY,
             )
         )
@@ -1394,6 +1398,54 @@ def merge_playwright_config(existing: str, fragment: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_toml_parser():
+    if sys.version_info >= (3, 11):
+        import tomllib
+        return tomllib
+    try:
+        import tomli
+    except ImportError:
+        raise SystemExit("Codex config requires Python 3.11+ or tomli") from None
+    return tomli
+
+
+def merge_agent_defaults(content: str) -> str:
+    tomllib = load_toml_parser()
+    try:
+        config = tomllib.loads(content)
+        defaults = tomllib.loads(CODEX_AGENT_DEFAULTS.read_text(encoding="utf-8"))
+        agents = config.get("agents", {})
+        features = config.get("features", {})
+        if not isinstance(agents, dict) or not isinstance(features, dict):
+            raise TomlMergeError("expected [agents] and [features] tables")
+
+        # V2 优先于总开关，不能绕过本机显式关闭的选择。
+        if agents.get("enabled") is False or features.get("multi_agent") is False:
+            return content
+
+        lines = content.splitlines()
+        for table, values in defaults.items():
+            current = config.setdefault(table, {})
+            missing = {key: value for key, value in values.items() if key not in current}
+            if not missing:
+                continue
+            additions = [f"{key} = {json.dumps(value)}" for key, value in missing.items()]
+            span = find_toml_table_span(lines, table)
+            if span is None:
+                insert_toml_table(lines, table, additions)
+            else:
+                lines[span[0]:span[0]] = additions
+            current.update(missing)
+
+        # 点号键、内联表或多行字符串可能让按行插入落在错误的位置。
+        merged = "\n".join(lines) + "\n"
+        if tomllib.loads(merged) != config:
+            raise TomlMergeError("cannot safely merge Codex agent defaults")
+        return merged
+    except tomllib.TOMLDecodeError as error:
+        raise TomlMergeError(f"invalid Codex TOML: {error}") from error
+
+
 def atomic_write_text(target: Path, content: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
@@ -1430,7 +1482,7 @@ def install_toml_merge(spec: InstallSpec, args: argparse.Namespace) -> tuple[str
     try:
         fragment = render_playwright_config_template(source)
         existing = target.read_text(encoding="utf-8") if target.exists() else ""
-        merged = merge_playwright_config(existing, fragment)
+        merged = merge_agent_defaults(merge_playwright_config(existing, fragment))
     except (OSError, UnicodeError, TomlMergeError) as error:
         return f"CONFLICT {spec.label}: {target} ({error})", False
 
@@ -1438,7 +1490,7 @@ def install_toml_merge(spec: InstallSpec, args: argparse.Namespace) -> tuple[str
         return f"OK       {spec.label}: {target} already contains managed settings", True
 
     action = "UPDATE " if target.exists() else "CREATE "
-    message = f"{action} {spec.label}: {source} -> {target}"
+    message = f"{action} {spec.label}: {CODEX_AGENT_DEFAULTS.name} + {source.name} -> {target}"
     if args.dry_run:
         return message, True
 
@@ -2109,7 +2161,7 @@ def main() -> int:
             print(f"Rules target: {codex_home / 'rules'}")
         if installs_codex_instructions(args):
             print(f"Instructions target: {codex_home / 'AGENTS.md'}")
-        if installs_codex_playwright_config(args):
+        if installs_codex_config(args):
             print(f"Config target: {codex_home / 'config.toml'}")
         print()
     if installs_claude(args):
