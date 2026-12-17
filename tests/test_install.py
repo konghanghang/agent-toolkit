@@ -2057,11 +2057,13 @@ class AgyInstallTest(unittest.TestCase):
             allow_general = merged_general["permissions"]["allow"]
             deny_general = merged_general["permissions"]["deny"]
             self.assertIn("command(custom-tool)", allow_general)
+            self.assertIn("mcp(playwright/*)", allow_general)
             self.assertIn(f"read_file({fake_home / '.agy-powerline'})", allow_general)
             self.assertNotIn(f"read_file({fake_home / '.pyenv'})", allow_general)
             self.assertNotIn("mcp(ai-admin-cn/*)", allow_general)
             # deny rules are always kept even when the directory does not yet exist.
             self.assertIn(f"read_file({fake_home / '.ssh'})", deny_general)
+            self.assertIn("mcp(playwright/browser_run_code_unsafe)", deny_general)
             self.assertNotIn(
                 f"read_file({fake_home / '.local' / 'agent-toolkit' / 'work'})", deny_general
             )
