@@ -18,25 +18,6 @@ import install  # noqa: E402
 import install_agy_powerline  # noqa: E402
 
 SAMPLE_RUNTIME = (
-    "function resolveContextView() {\n"
-    "  if (contextSize > 0 && limit < contextSize) {\n"
-    "    return {\n"
-    "      size: limit,\n"
-    "      pct: 50,\n"
-    "      exceeds200k: false,\n"
-    "    };\n"
-    "  }\n"
-    "  return {\n"
-    "    size: contextSize,\n"
-    "    pct: session?.contextPct ?? 0,\n"
-    "    exceeds200k: Boolean(session?.exceeds200k),\n"
-    "  };\n"
-    "}\n"
-    "function resolveQuotaView() {\n"
-    "  return {\n"
-    "    text: `${pct.toFixed(1)}% ${word}`,\n"
-    "  };\n"
-    "}\n"
     "  function quotaPct(quota) {\n"
     "    const { view, blinkSeq, color } = quotaState(quota);\n"
     "    const eta = forecast(quota);\n"
@@ -198,17 +179,13 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         msg_dry, ok_dry = install_agy_powerline.patch_runtime_statusline(self.runtime_target, dry_run=True)
         self.assertTrue(ok_dry)
         self.assertIn("would apply", msg_dry)
-        self.assertIn("${word}", self.runtime_target.read_text(encoding="utf-8"))
+        self.assertIn('      "(" +\n', self.runtime_target.read_text(encoding="utf-8"))
 
         msg_apply, ok_apply = install_agy_powerline.patch_runtime_statusline(self.runtime_target, dry_run=False)
         self.assertTrue(ok_apply)
-        self.assertIn("remove-rem-suffix", msg_apply)
-        self.assertIn("disable-over-200k", msg_apply)
         self.assertIn("strip-git-branch-parens", msg_apply)
         self.assertIn("compact-inline-reset", msg_apply)
         patched = self.runtime_target.read_text(encoding="utf-8")
-        self.assertNotIn("${word}", patched)
-        self.assertIn("exceeds200k: false,", patched)
         self.assertNotIn('"("\n', patched)
         self.assertNotIn('      "(" +\n', patched)
         self.assertIn("fg(palette.text) +\n      tag() +\n      fg(palette.git) +\n      branch +", patched)
@@ -251,7 +228,14 @@ class InstallAgyPowerlineTests(unittest.TestCase):
             ],
             widget_ids,
         )
-        exec_widget = next(w for w in loaded["widgets"] if w["id"] == "exec")
+        widgets_by_id = {w["id"]: w for w in loaded["widgets"]}
+        self.assertIs(True, widgets_by_id["git"]["fish"])
+        self.assertIs(False, widgets_by_id["contextPct"]["badge"])
+        self.assertIs(False, widgets_by_id["fiveHourPct"]["suffix"])
+        self.assertEqual("countdown", widgets_by_id["fiveHourPct"]["forecast"])
+        self.assertIs(False, widgets_by_id["weeklyPct"]["suffix"])
+        self.assertEqual("countdown", widgets_by_id["weeklyPct"]["forecast"])
+        exec_widget = widgets_by_id["exec"]
         self.assertIn(str(mock_node), exec_widget["cmd"])
         self.assertIn(str(self.tps_target), exec_widget["cmd"])
 
@@ -295,7 +279,7 @@ class InstallAgyPowerlineTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
             self.powerline_dir.mkdir(parents=True, exist_ok=True)
             self.runtime_target.write_text(SAMPLE_RUNTIME, encoding="utf-8")
-            self.meta_target.write_text(json.dumps({"version": "2.1.2"}), encoding="utf-8")
+            self.meta_target.write_text(json.dumps({"version": "3.1.2"}), encoding="utf-8")
             self.config_target.write_text('{"layout":"pills"}\n', encoding="utf-8")
             return mock.Mock(returncode=0)
 
@@ -325,8 +309,8 @@ class InstallAgyPowerlineTests(unittest.TestCase):
         )
         self.assertTrue(self.tps_target.exists())
         self.assertEqual("classic", json.loads(self.config_target.read_text(encoding="utf-8"))["layout"])
-        self.assertIn("exceeds200k: false,", self.runtime_target.read_text(encoding="utf-8"))
-        self.assertIn("complete (v2.1.2)", stdout.getvalue())
+        self.assertIn("widget.showReset", self.runtime_target.read_text(encoding="utf-8"))
+        self.assertIn("complete (v3.1.2)", stdout.getvalue())
 
     def test_check_reports_update_available_up_to_date_and_offline_error(self) -> None:
         # Allowed even inside an active AGY session because --check is read-only.
@@ -336,40 +320,40 @@ class InstallAgyPowerlineTests(unittest.TestCase):
                 mock.patch.object(
                     install_agy_powerline,
                     "fetch_upstream_latest_version",
-                    return_value=("2.1.2", None),
+                    return_value=("3.1.2", None),
                 ),
                 mock.patch("sys.stdout", stdout_not_installed),
             ):
                 rc = install_agy_powerline.main(["--check"])
             self.assertEqual(0, rc)
             self.assertIn("Local:    not installed", stdout_not_installed.getvalue())
-            self.assertIn("Upstream: v2.1.2", stdout_not_installed.getvalue())
+            self.assertIn("Upstream: v3.1.2", stdout_not_installed.getvalue())
 
             self.powerline_dir.mkdir(parents=True)
             self.runtime_target.write_text(SAMPLE_RUNTIME, encoding="utf-8")
-            self.meta_target.write_text(json.dumps({"version": "2.0.1"}), encoding="utf-8")
+            self.meta_target.write_text(json.dumps({"version": "2.1.2"}), encoding="utf-8")
 
             stdout_outdated = io.StringIO()
             with (
                 mock.patch.object(
                     install_agy_powerline,
                     "fetch_upstream_latest_version",
-                    return_value=("2.1.2", None),
+                    return_value=("3.1.2", None),
                 ),
                 mock.patch("sys.stdout", stdout_outdated),
             ):
                 rc = install_agy_powerline.main(["--check"])
             self.assertEqual(0, rc)
-            self.assertIn("Local:    v2.0.1", stdout_outdated.getvalue())
-            self.assertIn("update available (v2.1.2", stdout_outdated.getvalue())
+            self.assertIn("Local:    v2.1.2", stdout_outdated.getvalue())
+            self.assertIn("update available (v3.1.2", stdout_outdated.getvalue())
 
-            self.meta_target.write_text(json.dumps({"version": "2.1.2"}), encoding="utf-8")
+            self.meta_target.write_text(json.dumps({"version": "3.1.2"}), encoding="utf-8")
             stdout_current = io.StringIO()
             with (
                 mock.patch.object(
                     install_agy_powerline,
                     "fetch_upstream_latest_version",
-                    return_value=("2.1.2", None),
+                    return_value=("3.1.2", None),
                 ),
                 mock.patch("sys.stdout", stdout_current),
             ):

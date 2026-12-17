@@ -10,7 +10,7 @@
   "minimalist": false,
   "rowGap": false,
   "alignment": "left",
-  "overflow": "fit",
+  "overflow": "wrap",
   "log": true,
   "resetFormat": "countdown",
   "quotaMode": "remaining",
@@ -46,7 +46,9 @@
     {
       "id": "model",
       "icon": "✦",
-      "short": true
+      "short": true,
+      "color": "#b3e4e6",
+      "textColor": "#b3e4e6"
     },
     {
       "id": "project",
@@ -55,24 +57,34 @@
     },
     {
       "id": "git",
-      "icon": ""
+      "icon": "",
+      "fish": true,
+      "textColor": "git"
     },
     {
       "id": "contextPct",
       "icon": "",
-      "label": ""
+      "label": "",
+      "badge": false,
+      "textColor": "fiveHour"
     },
     {
       "id": "fiveHourPct",
       "icon": "",
       "label": "",
-      "showReset": true
+      "suffix": false,
+      "forecast": "countdown",
+      "showReset": true,
+      "textColor": "fiveHour"
     },
     {
       "id": "weeklyPct",
       "icon": "",
       "label": "",
-      "showReset": true
+      "suffix": false,
+      "forecast": "countdown",
+      "showReset": true,
+      "textColor": "fiveHour"
     },
     {
       "id": "exec",
@@ -80,17 +92,22 @@
       "payload": false,
       "interval": 2,
       "timeout": 300,
-      "icon": ""
+      "icon": "",
+      "color": "thirdParty",
+      "textColor": "thirdParty"
     },
     {
       "id": "tokensToday",
       "icon": "",
-      "label": ""
+      "label": "",
+      "color": "weekly",
+      "textColor": "weekly"
     },
     {
       "id": "tasks",
       "icon": "",
-      "names": true
+      "names": true,
+      "textColor": "model"
     }
   ]
 }

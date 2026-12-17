@@ -290,7 +290,7 @@ python3 ~/.agent-toolkit/scripts/install_agy_powerline.py --dry-run
 python3 ~/.agent-toolkit/scripts/install_agy_powerline.py
 ```
 
-前置要求：**Node.js >= 22.13**（`tokensToday` 与精确 `tps.js` 依赖内置 `node:sqlite`，**建议使用 `fnm` 管理 Node 版本**）和 `agy` >= 1.1.0。脚本会先执行 `npm install -g agy-powerline@latest`（安装后可直接运行 `agy-powerline usage` / `doctor` 等命令）与 `agy-powerline init --yes`，对 `~/.agy-powerline/statusline.js` 应用紧凑显示补丁（隐藏 `rem`/`>200k`、去掉分支括号、合并 5h/7d 紧凑倒计时），链接 `tps.js` 并按本机 Node 路径渲染 `statusline.config.json`。上游安装器会自动把版本号写入 `~/.agy-powerline/install.json`；后续运行 `scripts/install.py` 时，检测到 `~/.agy-powerline/statusline.js` 存在会自动纳入 `tps.js` 校验，并离线比对 `install.json` 版本与仓库基线版本（低于基线时提示升级），未安装则跳过并只提示可选命令；按需联网检查上游是否有新版本时可运行 `--check`；若已手动装好上游 runtime、仅需同步补丁与配置，可传 `--skip-upstream`（已有自定义配置时默认拒绝覆盖，传 `--force` 会先备份再覆写）。
+前置要求：**Node.js >= 22.13**（`tokensToday` 与精确 `tps.js` 依赖内置 `node:sqlite`，**建议使用 `fnm` 管理 Node 版本**）和 `agy` >= 1.1.0。脚本会先执行 `npm install -g agy-powerline@latest`（安装后可直接运行 `agy-powerline usage` / `doctor` 等命令）与 `agy-powerline init --yes`，对 `~/.agy-powerline/statusline.js` 应用紧凑显示补丁（去掉分支括号、合并 5h/7d 紧凑倒计时；`rem` 后缀与 `>200k` 徽标由 v3 原生配置项控制），链接 `tps.js` 并按本机 Node 路径渲染 `statusline.config.json`。上游安装器会自动把版本号写入 `~/.agy-powerline/install.json`；后续运行 `scripts/install.py` 时，检测到 `~/.agy-powerline/statusline.js` 存在会自动纳入 `tps.js` 校验，并离线比对 `install.json` 版本与仓库基线版本（低于基线时提示升级），未安装则跳过并只提示可选命令；按需联网检查上游是否有新版本时可运行 `--check`；若已手动装好上游 runtime、仅需同步补丁与配置，可传 `--skip-upstream`（已有自定义配置时默认拒绝覆盖，传 `--force` 会先备份再覆写）。
 
 Grok Bot 生命周期 Hook（仅 macOS/Linux，Windows 自动跳过）：
 

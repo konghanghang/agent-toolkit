@@ -35,30 +35,8 @@ AGY_SESSION_ENV_VARS = (
     "AGY_SESSION_ID",
 )
 
-# 针对 agy-powerline 运行时 statusline.js 的四处紧凑化补丁（幂等）。
+# 针对 agy-powerline 运行时 statusline.js 的两处紧凑化补丁（幂等；rem 后缀与 >200k 徽标已由 v3 原生配置控制）。
 RUNTIME_PATCHES: tuple[tuple[str, str, str], ...] = (
-    (
-        "remove-rem-suffix",
-        "    text: `${pct.toFixed(1)}% ${word}`,",
-        "    text: `${pct.toFixed(1)}%`,",
-    ),
-    (
-        "disable-over-200k",
-        (
-            "  return {\n"
-            "    size: contextSize,\n"
-            "    pct: session?.contextPct ?? 0,\n"
-            "    exceeds200k: Boolean(session?.exceeds200k),\n"
-            "  };"
-        ),
-        (
-            "  return {\n"
-            "    size: contextSize,\n"
-            "    pct: session?.contextPct ?? 0,\n"
-            "    exceeds200k: false,\n"
-            "  };"
-        ),
-    ),
     (
         "strip-git-branch-parens",
         (
