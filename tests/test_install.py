@@ -140,7 +140,8 @@ class InstallTest(unittest.TestCase):
                 message, ok = install.install_spec(spec, args)
                 self.assertTrue(ok, message)
                 content = spec.target.read_text(encoding="utf-8")
-                self.assertIn("[agents]\nenabled = true\nmax_threads = 6\nmax_depth = 1", content)
+                self.assertIn("[agents]\nenabled = true\nmax_threads = 6", content)
+                self.assertNotIn("max_depth", content)
                 self.assertIn("[features]\nmulti_agent_v2 = true", content)
                 self.assertNotIn("multi_agent =", content)
 
@@ -161,6 +162,23 @@ class InstallTest(unittest.TestCase):
                 result = install.merge_agent_defaults(setting + "\n")
                 self.assertIn(setting, result)
                 self.assertNotIn("multi_agent_v2 = true", result)
+
+    def test_agent_defaults_skip_max_threads_when_alias_present(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            args = install.parse_args(["--config-only", "--codex-home", directory])
+            spec = install.plan_installs(args, home)[0]
+            original = "[agents]\nmax_concurrent_threads_per_session = 3\n"
+            spec.target.write_text(original, encoding="utf-8")
+            message, ok = install.install_spec(spec, args)
+            self.assertTrue(ok, message)
+            content = spec.target.read_text(encoding="utf-8")
+            self.assertIn("max_concurrent_threads_per_session = 3", content)
+            self.assertIn("enabled = true", content)
+            self.assertIn("[features]\nmulti_agent_v2 = true", content)
+            self.assertNotIn("max_threads", content)
+            self.assertNotIn("max_depth", content)
+            self.assertEqual(content, install.merge_agent_defaults(content))
 
     def test_agent_defaults_conflict_leaves_playwright_untouched(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

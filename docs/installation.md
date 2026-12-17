@@ -188,7 +188,7 @@ Grok Build 不单独安装规则：其 Claude 兼容扫描（`compat.claude.agen
 
 `general` 和 `work` 都使用 `codex/config/agents.defaults.toml`。完整安装、`--codex-only` 和 `--config-only` 将默认值与 Playwright 配置一次性合并到目标 Codex Home。`--agents-only` 只安装角色目录。解析 TOML 使用 Python 3.11+ 标准库，较早版本需安装 `tomli`。
 
-新配置启用 `agents.enabled` 和 `features.multi_agent_v2`，默认 `max_threads = 6`、`max_depth = 1`。已有值优先，包括显式关闭的 V2 和表形式的 V2 配置。若 `agents.enabled` 或旧版 `features.multi_agent` 显式为 `false`，跳过整组多 Agent 默认值。安装器不新增或删除旧开关。无法安全补齐的内联表会报告冲突，整个配置文件保持原样。
+新配置启用 `agents.enabled` 和 `features.multi_agent_v2`，默认 `max_threads = 6`（若已有等效字段 `max_concurrent_threads_per_session` 则不重复补写）。已有值优先，包括显式关闭的 V2 和表形式的 V2 配置。若 `agents.enabled` 或旧版 `features.multi_agent` 显式为 `false`，跳过整组多 Agent 默认值。安装器不新增或删除旧开关。无法安全补齐的内联表会报告冲突，整个配置文件保持原样。
 
 使用后台服务时，可通过 `/daemon` 重启服务加载新配置。
 

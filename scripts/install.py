@@ -38,6 +38,10 @@ CODEX_RULES_SOURCE = TOOLKIT_ROOT / "codex" / "rules"
 INSTRUCTIONS_SOURCE = TOOLKIT_ROOT / "instructions"
 LEGACY_INSTRUCTIONS_SOURCE = TOOLKIT_ROOT / "codex" / "instructions"
 CODEX_AGENT_DEFAULTS = TOOLKIT_ROOT / "codex" / "config" / "agents.defaults.toml"
+# Codex 将部分新旧字段名作为同一配置项的 alias，同时写入会导致启动反序列化报 duplicate field
+CODEX_AGENT_DEFAULT_ALIASES = {
+    ("agents", "max_threads"): ("max_concurrent_threads_per_session",),
+}
 CODEX_PLAYWRIGHT_CONFIG_SOURCE = (
     TOOLKIT_ROOT / "codex" / "config" / "playwright-mcp.toml.template"
 )
@@ -1426,7 +1430,15 @@ def merge_agent_defaults(content: str) -> str:
         lines = content.splitlines()
         for table, values in defaults.items():
             current = config.setdefault(table, {})
-            missing = {key: value for key, value in values.items() if key not in current}
+            missing = {
+                key: value
+                for key, value in values.items()
+                if key not in current
+                and not any(
+                    alias in current
+                    for alias in CODEX_AGENT_DEFAULT_ALIASES.get((table, key), ())
+                )
+            }
             if not missing:
                 continue
             additions = [f"{key} = {json.dumps(value)}" for key, value in missing.items()]
