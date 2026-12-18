@@ -1,6 +1,6 @@
 name = "evidence_explorer"
 description = "只读追踪真实调用链、行为边界和未确认问题，在计划或改动之前返回代码证据。"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """

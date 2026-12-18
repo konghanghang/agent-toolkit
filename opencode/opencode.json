@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "grok/grok-4.7",
+  "model": "grok/grok-4.7#high",
   "share": "disabled",
   "default_agent": "build",
   "agents": {
@@ -43,7 +43,7 @@
     "policies": [
       { "action": "provider.use", "resource": "*", "effect": "deny" },
       { "action": "provider.use", "resource": "grok", "effect": "allow" },
-      { "action": "provider.use", "resource": "gemini", "effect": "allow" },
+      { "action": "provider.use", "resource": "google-ai-plan", "effect": "allow" },
       { "action": "provider.use", "resource": "codex", "effect": "allow" },
       { "action": "provider.use", "resource": "glm", "effect": "allow" },
       { "action": "provider.use", "resource": "deepseek-lan", "effect": "allow" }
@@ -79,42 +79,13 @@
             { "id": "high", "settings": { "reasoningEffort": "high" } },
             { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } }
           ]
-        },
-        "grok-build-0.1": {
-          "name": "Grok Build 0.1",
-          "limit": { "context": 256000, "output": 256000 },
-          "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] }
         }
       }
     },
-    "gemini": {
-      "name": "Gemini (NewAPI)",
-      "package": "@opencode/ai/providers/google",
-      "settings": {
-        "baseURL": "{env:NEWAPI_GEMINI_BASE_URL}",
-        "apiKey": "{env:NEWAPI_GEMINI_API_KEY}"
-      },
+    "google-ai-plan": {
       "models": {
-        "gemini-4-argon": {
-          "name": "Gemini 4 Argon",
-          "limit": { "context": 1048576, "output": 65536 },
-          "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
-          "variants": [
-            { "id": "low", "settings": { "thinkingConfig": { "thinkingLevel": "low" } } },
-            { "id": "medium", "settings": { "thinkingConfig": { "thinkingLevel": "medium" } } },
-            { "id": "high", "settings": { "thinkingConfig": { "thinkingLevel": "high" } } }
-          ]
-        },
-        "gemini-3.8-flash": {
-          "name": "Gemini 3.8 Flash",
-          "limit": { "context": 1048576, "output": 65536 },
-          "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
-          "variants": [
-            { "id": "low", "settings": { "thinkingConfig": { "thinkingLevel": "low" } } },
-            { "id": "medium", "settings": { "thinkingConfig": { "thinkingLevel": "medium" } } },
-            { "id": "high", "settings": { "thinkingConfig": { "thinkingLevel": "high" } } }
-          ]
-        }
+        "gemini-3.5-flash-lite": { "disabled": true },
+        "gemini-flash-lite-latest": { "disabled": true }
       }
     },
     "codex": {
@@ -125,8 +96,8 @@
         "apiKey": "{env:NEWAPI_CODEX_API_KEY}"
       },
       "models": {
-        "gpt-6-astra": {
-          "name": "GPT-6 Astra",
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra",
           "limit": { "context": 1050000, "output": 128000 },
           "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
           "variants": [
@@ -137,8 +108,8 @@
             { "id": "max", "settings": { "reasoningEffort": "max" } }
           ]
         },
-        "gpt-6.1-sol": {
-          "name": "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol",
           "limit": { "context": 1050000, "output": 128000 },
           "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
           "variants": [
@@ -173,8 +144,8 @@
         "apiKey": "{env:NEWAPI_ZAI_API_KEY}"
       },
       "models": {
-        "glm-5.3": {
-          "name": "GLM-5.3",
+        "glm-5.4": {
+          "name": "GLM-5.4",
           "limit": { "context": 1000000, "output": 131072 },
           "capabilities": { "input": ["text"], "output": ["text"] },
           "variants": [
@@ -185,16 +156,6 @@
         },
         "glm-5.3-flash": {
           "name": "GLM-5.3 Flash",
-          "limit": { "context": 1000000, "output": 131072 },
-          "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
-          "variants": [
-            { "id": "low", "settings": { "reasoningEffort": "low" } },
-            { "id": "high", "settings": { "reasoningEffort": "high" } },
-            { "id": "max", "settings": { "reasoningEffort": "max" } }
-          ]
-        },
-        "glm-5.3-flashx": {
-          "name": "GLM-5.3 FlashX",
           "limit": { "context": 1000000, "output": 131072 },
           "capabilities": { "input": ["text", "image", "pdf"], "output": ["text"] },
           "variants": [

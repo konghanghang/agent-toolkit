@@ -1,7 +1,7 @@
 ---
 description: 只读审查当前改动，查找正确性、回归、安全和测试问题，不修改文件。
 mode: subagent
-model: codex/gpt-6-astra#high
+model: codex/gpt-6.3-astra#high
 color: "#f59e0b"
 permissions:
   - action: edit

@@ -1,6 +1,6 @@
 name = "reviewer"
 description = "只读审查当前改动，查找正确性、回归、安全和测试问题，不修改文件。"
-model = "gpt-6-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """

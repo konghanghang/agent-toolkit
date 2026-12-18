@@ -1,7 +1,7 @@
 ---
 description: 只读追踪真实调用链、行为边界和未确认问题，在计划或改动之前返回代码证据。
 mode: subagent
-model: codex/gpt-6.1-sol#high
+model: codex/gpt-6.2-sol#high
 color: "#38bdf8"
 permissions:
   - action: edit
