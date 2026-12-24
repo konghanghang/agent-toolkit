@@ -92,7 +92,7 @@ Codex、OpenCode、Claude Code 与 AGY 配套维护五类通用 Agent：`evidenc
 
 通用组包含这些 Agents、[Codex 多 Agent V2 默认配置](codex/config/agents.defaults.toml)、OpenCode 配置、Codex、Claude Code 与 AGY 的 Playwright MCP 配置、AGY 通用设置片段（权限白/黑名单与沙盒只读挂载，以及 macOS/Linux 下的 `PreToolUse` 沙盒自动绕过 Hook）、AGY 可选 `agy-powerline` 状态栏配置（需先用 `scripts/install_agy_powerline.py` 安装上游 runtime，要求 Node.js >= 22.13，建议使用 `fnm` 管理 Node 版本，见 [安装结果](docs/installation.md#安装结果与配置保护)）、Claude Code 通用设置片段（只读 Git 权限、拒绝规则，以及仅在本机未设置时写入的署名、主题等默认值）与 ccline 状态栏配置（二进制需先用 npm 安装，见 [安装结果](docs/installation.md#安装结果与配置保护)）、通用协作规则 `instructions/general.md`，以及 `git-commit.rules`、`github-readonly.rules`。工作组额外包含 `work-readonly.rules`、`gitlab-pipeline.rules`、Claude Code 与 AGY 工作设置片段，安装到 `--codex-home` 指定的工作专用 Codex Home 时在通用协作规则后追加 `instructions/work.md`，并按所选 Skills 创建私有配置模板。协作规则生成到 Codex Home 的 `AGENTS.md`、`~/.claude/CLAUDE.md`（Grok Build 通过 Claude 兼容扫描读取后者）以及 `~/.gemini/config/GEMINI.md`（AGY 用户级规则），默认 Home 只含通用规则，见 [安装结果](docs/installation.md#安装结果与配置保护)。平台和组件仍可通过安装参数筛选；Claude-only、AGY-only 等模式只写对应平台配置。
 
-通过工具箱安装 OpenCode 配置时，默认关闭会话标签栏，保留其他界面设置。OpenCode 的 Gemini 使用 Google 原生 provider，通过 NewAPI 的 `/v1beta` 接入；本机变量、模型档位与服务重启步骤见 [OpenCode 使用说明](docs/opencode.md)。
+通过工具箱安装 OpenCode 配置时，默认关闭会话标签栏，保留其他界面设置。仅 `work` 安装 DeepSeek Flash，`general` 新装不显示该模型。OpenCode 的 Gemini 使用 Google 原生 provider，通过 NewAPI 的 `/v1beta` 接入；本机变量、模型档位与服务重启步骤见 [OpenCode 使用说明](docs/opencode.md)。
 
 Rules 的允许规则不替代用户授权或 Skill 的操作边界。具体范围见 [Rules 说明](docs/maintenance.md#codex-rules)，安装路径与配置保护见 [安装结果](docs/installation.md#安装结果与配置保护)。
 

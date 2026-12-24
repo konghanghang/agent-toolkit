@@ -717,7 +717,7 @@ class InstallTest(unittest.TestCase):
             install.parse_args(["--opencode-only", "--codex-home", "/tmp/codex"])
 
     def test_opencode_only_plans_config_file_and_agents_directory(self) -> None:
-        specs = install.plan_installs(install.parse_args(["--opencode-only"]))
+        specs = install.plan_installs(install.parse_args(["--opencode-only", "--profile", "general"]))
 
         self.assertEqual(
             ["OpenCode agents", "OpenCode config", "OpenCode TUI"], [spec.label for spec in specs]
@@ -727,6 +727,36 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "opencode.json", specs[1].target)
         self.assertEqual(install.FILE_LINK_STRATEGY, specs[1].strategy)
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "tui.json", specs[2].target)
+
+    def test_work_opencode_adds_flash_and_preserves_local_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
+            install, "DEFAULT_OPENCODE_HOME", Path(temp_dir)
+        ):
+            args = install.parse_args(["--opencode-only", "--profile", "work", "--dry-run"])
+            spec = next(s for s in install.plan_installs(args) if s.label == "OpenCode providers")
+            self.assertEqual(Path(temp_dir) / "opencode.jsonc", spec.target)
+            self.assertTrue(install.install_spec(spec, args)[1])
+            self.assertFalse(spec.target.exists())
+            args.dry_run = False
+            self.assertTrue(install.install_spec(spec, args)[1])
+            provider = json.loads(spec.target.read_text())["providers"]["deepseek-lan"]
+            self.assertEqual(
+                {"baseURL": "{env:DEEPSEEK_LAN_BASE_URL}", "apiKey": "{env:DEEPSEEK_LAN_API_KEY}"},
+                provider["settings"],
+            )
+            self.assertEqual(["deepseek/deepseek-flash"], list(provider["models"]))
+            model = provider["models"]["deepseek/deepseek-flash"]
+            self.assertEqual(["text", "image"], model["capabilities"]["input"])
+            self.assertEqual(
+                [(v, v) for v in ("low", "high", "max")],
+                [(v["id"], v["settings"]["reasoningEffort"]) for v in model["variants"]],
+            )
+            local = {"baseURL": "https://gateway.example.com/v1", "apiKey": "test"}
+            spec.target.write_text(json.dumps({"providers": {"deepseek-lan": {"settings": local}}}))
+            self.assertTrue(install.install_spec(spec, args)[1])
+            provider["settings"] = local
+            self.assertEqual(provider, json.loads(spec.target.read_text())["providers"]["deepseek-lan"])
+            self.assertTrue(install.install_spec(spec, args)[0].startswith("OK"))
 
     def test_opencode_tui_disables_tabs_without_replacing_local_settings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
@@ -761,6 +791,9 @@ class InstallTest(unittest.TestCase):
         self.assertIn("OpenCode agents", labels)
         self.assertIn("OpenCode config", labels)
         self.assertIn("OpenCode TUI", labels)
+        self.assertNotIn("OpenCode providers", labels)
+        config = json.loads(install.OPENCODE_CONFIG_SOURCE.read_text(encoding="utf-8"))
+        self.assertNotIn("deepseek-lan", config["providers"])
 
     def test_codex_only_excludes_opencode(self) -> None:
         specs = install.plan_installs(install.parse_args(["--profile", "general", "--codex-only"]))

@@ -264,6 +264,7 @@ def read_profile_manifest() -> dict:
             ("rules", {p.name for p in CODEX_RULES_SOURCE.glob("*.rules")}),
             ("instructions", {p.name for p in INSTRUCTIONS_SOURCE.glob("*.md")}),
             ("claude_settings", {p.name for p in CLAUDE_SETTINGS_SOURCE.glob("settings*.json")}),
+            ("opencode_settings", {p.name for p in OPENCODE_SOURCE.glob("settings*.json")}),
             ("agy_settings", {p.name for p in AGY_SETTINGS_SOURCE.glob("settings*.json")}),
         ):
             entries = data.get(section)
@@ -940,6 +941,20 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
                 variant="opencode",
             )
         )
+        settings = selected_profile_files(
+            profile, categories["opencode_settings"], OPENCODE_SOURCE, "OpenCode settings"
+        )
+        if settings:
+            specs.append(
+                InstallSpec(
+                    OPENCODE_SOURCE,
+                    DEFAULT_OPENCODE_HOME / "opencode.jsonc",
+                    "OpenCode providers",
+                    JSON_SETTINGS_MERGE_STRATEGY,
+                    settings,
+                    variant="opencode",
+                )
+            )
 
     if installs_agy(args):
         available_agy_agents()

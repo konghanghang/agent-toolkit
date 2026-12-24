@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "deepseek-lan": {
+      "settings": {
+        "baseURL": "{env:DEEPSEEK_LAN_BASE_URL}",
+        "apiKey": "{env:DEEPSEEK_LAN_API_KEY}"
+      }
+    }
+  }
+}

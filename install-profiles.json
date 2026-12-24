@@ -37,6 +37,10 @@
     "settings.json": "general",
     "settings.work.json": "work"
   },
+  "opencode_settings": {
+    "settings.work.json": "work",
+    "settings.work.defaults.json": "work"
+  },
   "agy_settings": {
     "settings.json": "general",
     "settings.work.json": "work"

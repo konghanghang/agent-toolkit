@@ -1,0 +1,20 @@
+{
+  "providers": {
+    "deepseek-lan": {
+      "name": "DeepSeek (LAN)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "models": {
+        "deepseek/deepseek-flash": {
+          "name": "DeepSeek Flash",
+          "capabilities": { "input": ["text", "image"], "output": ["text"] },
+          "limit": { "context": 1000000, "output": 393216 },
+          "variants": [
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        }
+      }
+    }
+  }
+}

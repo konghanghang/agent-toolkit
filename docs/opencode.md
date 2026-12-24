@@ -12,6 +12,9 @@
 | `gemini` | `@opencode/ai/providers/google` | `NEWAPI_GEMINI_BASE_URL` | `NEWAPI_GEMINI_API_KEY` |
 | `codex` | `@opencode/ai/providers/openai-compatible` | `NEWAPI_BASE_URL` | `NEWAPI_CODEX_API_KEY` |
 | `glm` | `@opencode/ai/providers/openai-compatible` | `NEWAPI_BASE_URL` | `NEWAPI_ZAI_API_KEY` |
+| `deepseek-lan`（仅 work） | `@opencode/ai/providers/openai-compatible` | `DEEPSEEK_LAN_BASE_URL` | `DEEPSEEK_LAN_API_KEY` |
+
+工作机首次安装时，在本机私有环境中设置 `DEEPSEEK_LAN_BASE_URL`（含 `/v1`）和 `DEEPSEEK_LAN_API_KEY`。已有本机连接设置时继续使用原值。模型 `deepseek-lan/deepseek/deepseek-flash` 支持文字和图片输入，思考强度可选 `#low`、`#high`、`#max`。安装不改变默认模型。切换网络不会隐藏已安装的模型，调用需要能访问工作网关。
 
 `NEWAPI_BASE_URL` 使用网关的 `/v1` 路径，例如 `https://gateway.example.com/v1`。`NEWAPI_GEMINI_BASE_URL` 使用同一网关的 `/v1beta`，例如 `https://gateway.example.com/v1beta`；`/v1` 和 `/v1beta/openai` 都不适用于这里的 Google 原生 provider。确认 NewAPI 的 Gemini 通道和 Token 允许所选模型。
 
