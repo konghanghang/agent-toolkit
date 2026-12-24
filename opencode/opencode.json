@@ -45,7 +45,8 @@
       { "action": "provider.use", "resource": "grok", "effect": "allow" },
       { "action": "provider.use", "resource": "gemini", "effect": "allow" },
       { "action": "provider.use", "resource": "codex", "effect": "allow" },
-      { "action": "provider.use", "resource": "glm", "effect": "allow" }
+      { "action": "provider.use", "resource": "glm", "effect": "allow" },
+      { "action": "provider.use", "resource": "deepseek-lan", "effect": "allow" }
     ]
   },
   "providers": {
