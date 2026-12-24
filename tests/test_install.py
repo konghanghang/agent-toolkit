@@ -720,13 +720,13 @@ class InstallTest(unittest.TestCase):
         specs = install.plan_installs(install.parse_args(["--opencode-only", "--profile", "general"]))
 
         self.assertEqual(
-            ["OpenCode agents", "OpenCode config", "OpenCode TUI"], [spec.label for spec in specs]
+            ["OpenCode agents", "OpenCode config", "OpenCode CLI"], [spec.label for spec in specs]
         )
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "agents", specs[0].target)
         self.assertEqual(install.DIRECTORY_LINK_STRATEGY, specs[0].strategy)
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "opencode.json", specs[1].target)
         self.assertEqual(install.FILE_LINK_STRATEGY, specs[1].strategy)
-        self.assertEqual(install.DEFAULT_OPENCODE_HOME / "tui.json", specs[2].target)
+        self.assertEqual(install.DEFAULT_OPENCODE_HOME / "cli.json", specs[2].target)
 
     def test_work_opencode_adds_flash_and_preserves_local_connection(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
@@ -758,22 +758,25 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(provider, json.loads(spec.target.read_text())["providers"]["deepseek-lan"])
             self.assertTrue(install.install_spec(spec, args)[0].startswith("OK"))
 
-    def test_opencode_tui_disables_tabs_without_replacing_local_settings(self) -> None:
+    def test_opencode_cli_disables_tabs_without_replacing_local_settings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
             install, "DEFAULT_OPENCODE_HOME", Path(temp_dir)
         ), mock.patch.object(install, "ccline_binary", side_effect=AssertionError):
+            legacy = Path(temp_dir) / "tui.json"
+            legacy.write_text('{"scroll_speed": 1}')
             args = install.parse_args(["--opencode-only", "--dry-run"])
-            spec = next(s for s in install.plan_installs(args) if s.label == "OpenCode TUI")
+            spec = next(s for s in install.plan_installs(args) if s.label == "OpenCode CLI")
             self.assertTrue(install.install_spec(spec, args)[1])
             self.assertFalse(spec.target.exists())
             args.dry_run = False
             self.assertTrue(install.install_spec(spec, args)[1])
             self.assertEqual({"tabs": {"mode": "off"}}, json.loads(spec.target.read_text()))
+            self.assertEqual('{"scroll_speed": 1}', legacy.read_text())
 
-            spec.target.write_text('{"scroll_speed": 2, "tabs": {"scope": "cwd"}}')
+            spec.target.write_text('{"scroll": {"speed": 2}, "tabs": {"scope": "cwd"}}')
             self.assertTrue(install.install_spec(spec, args)[1])
             self.assertEqual(
-                {"scroll_speed": 2, "tabs": {"scope": "cwd", "mode": "off"}},
+                {"scroll": {"speed": 2}, "tabs": {"scope": "cwd", "mode": "off"}},
                 json.loads(spec.target.read_text()),
             )
             self.assertTrue(install.install_spec(spec, args)[0].startswith("OK"))
@@ -790,7 +793,7 @@ class InstallTest(unittest.TestCase):
 
         self.assertIn("OpenCode agents", labels)
         self.assertIn("OpenCode config", labels)
-        self.assertIn("OpenCode TUI", labels)
+        self.assertIn("OpenCode CLI", labels)
         self.assertNotIn("OpenCode providers", labels)
         config = json.loads(install.OPENCODE_CONFIG_SOURCE.read_text(encoding="utf-8"))
         self.assertNotIn("deepseek-lan", config["providers"])

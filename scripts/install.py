@@ -68,7 +68,7 @@ DEFAULT_CODEX_HOME = Path.home() / ".codex"
 OPENCODE_SOURCE = TOOLKIT_ROOT / "opencode"
 OPENCODE_AGENTS_SOURCE = OPENCODE_SOURCE / "agents"
 OPENCODE_CONFIG_SOURCE = OPENCODE_SOURCE / "opencode.json"
-OPENCODE_TUI_SOURCE = OPENCODE_SOURCE / "tui.json"
+OPENCODE_CLI_SOURCE = OPENCODE_SOURCE / "cli.json"
 DEFAULT_OPENCODE_HOME = Path.home() / ".config" / "opencode"
 AGY_HOME = Path.home() / ".gemini" / "config"
 AGY_AGENTS_SOURCE = TOOLKIT_ROOT / "agy" / "agents"
@@ -933,11 +933,11 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
         )
         specs.append(
             InstallSpec(
-                OPENCODE_TUI_SOURCE,
-                DEFAULT_OPENCODE_HOME / "tui.json",
-                "OpenCode TUI",
+                OPENCODE_CLI_SOURCE,
+                DEFAULT_OPENCODE_HOME / "cli.json",
+                "OpenCode CLI",
                 JSON_SETTINGS_MERGE_STRATEGY,
-                (OPENCODE_TUI_SOURCE,),
+                (OPENCODE_CLI_SOURCE,),
                 variant="opencode",
             )
         )

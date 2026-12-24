@@ -65,7 +65,7 @@ py -3.11 "$HOME\.agent-toolkit\scripts\init_work_config.py"
 
 Skill 和 Agent 目录使用 NTFS directory junction，不要求开启 Developer Mode，也不复制目录内容。junction 创建失败时安装器停止并保留错误，不静默回退为普通目录副本。
 
-OpenCode 的 `tui.json` 按字段合并。主配置 `opencode.json` 使用普通文件副本，无需文件符号链接权限；安装记录为同目录下的 `.opencode.json.agent-toolkit.json`。重复安装、更新、备份和本机修改保护的完整规则见 [安装结果与配置保护](installation.md#安装结果与配置保护)。
+OpenCode 的 `cli.json` 按字段合并。主配置 `opencode.json` 使用普通文件副本，无需文件符号链接权限；安装记录为同目录下的 `.opencode.json.agent-toolkit.json`。重复安装、更新、备份和本机修改保护的完整规则见 [安装结果与配置保护](installation.md#安装结果与配置保护)。
 
 ## 命令入口与 ExecutionPolicy
 
