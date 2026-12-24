@@ -68,6 +68,7 @@ DEFAULT_CODEX_HOME = Path.home() / ".codex"
 OPENCODE_SOURCE = TOOLKIT_ROOT / "opencode"
 OPENCODE_AGENTS_SOURCE = OPENCODE_SOURCE / "agents"
 OPENCODE_CONFIG_SOURCE = OPENCODE_SOURCE / "opencode.json"
+OPENCODE_TUI_SOURCE = OPENCODE_SOURCE / "tui.json"
 DEFAULT_OPENCODE_HOME = Path.home() / ".config" / "opencode"
 AGY_HOME = Path.home() / ".gemini" / "config"
 AGY_AGENTS_SOURCE = TOOLKIT_ROOT / "agy" / "agents"
@@ -927,6 +928,16 @@ def plan_installs(args: argparse.Namespace, codex_home: Optional[Path] = None) -
                 DEFAULT_OPENCODE_HOME / "opencode.json",
                 "OpenCode config",
                 FILE_LINK_STRATEGY,
+            )
+        )
+        specs.append(
+            InstallSpec(
+                OPENCODE_TUI_SOURCE,
+                DEFAULT_OPENCODE_HOME / "tui.json",
+                "OpenCode TUI",
+                JSON_SETTINGS_MERGE_STRATEGY,
+                (OPENCODE_TUI_SOURCE,),
+                variant="opencode",
             )
         )
 
@@ -1806,7 +1817,7 @@ def install_json_settings_merge(spec: InstallSpec, args: argparse.Namespace) -> 
     if spec.variant == "agy":
         fragment = expand_agy_settings_fragment(fragment)
         defaults = expand_agy_settings_fragment(defaults)
-    else:
+    elif spec.variant != "opencode":
         binary = ccline_binary()
         if is_windows() or not binary.is_file():
             # A status line pointing at a missing (or unverified) binary only shows errors.

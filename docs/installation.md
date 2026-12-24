@@ -245,6 +245,9 @@ OpenCode：
 ~/.config/opencode/opencode.json
   → ~/.agent-toolkit/opencode/opencode.json
 
+~/.agent-toolkit/opencode/tui.json
+  --安全合并--> ~/.config/opencode/tui.json
+
 ~/.config/opencode/agents
   → ~/.agent-toolkit/opencode/agents
 ```
@@ -340,7 +343,9 @@ tail -n 5 /tmp/grokbot/hook.log
 
 上图的配置文件链接适用于 macOS/Linux；Windows 使用普通文件副本，Agents 使用目录 junction。Windows 在同目录的 `.opencode.json.agent-toolkit.json` 中记录安装内容的 SHA-256；重复安装时跳过一致的副本，仓库配置更新后重新运行安装器即可更新副本。本机文件被修改、未知文件内容不同或安装记录无效时拒绝覆盖，`--replace-managed` 也不会覆盖本机修改。已有正确的配置文件链接可继续使用。
 
-网关地址和 API Key 只通过 `{env:NAME}` 引用，不写入仓库。`cli.json`、`tui.json`、`service.json` 和本机依赖仍留在 `~/.config/opencode/`，不由安装器管理。目标已经指向仓库时跳过；接管内容一致的普通文件或目录、更新 Windows 配置副本时，原路径先移到 `.local/backups/opencode/`；目录里有额外文件时拒绝覆盖。目录比较包含隐藏文件，文件路径和内容均须一致。
+完整安装和 `--opencode-only` 都会将 [TUI 配置](../opencode/tui.json) 合并到用户目录的 `tui.json`，设置 `tabs.mode` 为 `off`，关闭会话标签栏。其他界面设置和历史会话保留。已有相同设置时跳过，已有其他模式、文件为符号链接或 JSON 无效时报告冲突，不覆盖该文件。重新打开 OpenCode 后生效。
+
+网关地址和 API Key 只通过 `{env:NAME}` 引用，不写入仓库。`cli.json`、`service.json` 和本机依赖仍留在 `~/.config/opencode/`，不由安装器管理。目标已经指向仓库时跳过；接管内容一致的普通文件或目录、更新 Windows 配置副本时，原路径先移到 `.local/backups/opencode/`；目录里有额外文件时拒绝覆盖。目录比较包含隐藏文件，文件路径和内容均须一致。
 
 安装后按 [OpenCode 使用说明](opencode.md#本机环境变量)配置本机环境变量、同步服务地址并重启服务。Gemini 原生接入单独使用 `NEWAPI_GEMINI_BASE_URL`，地址路径为 `/v1beta`；其他 provider 使用的 `NEWAPI_BASE_URL` 路径为 `/v1`。
 

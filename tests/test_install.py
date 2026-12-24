@@ -719,11 +719,40 @@ class InstallTest(unittest.TestCase):
     def test_opencode_only_plans_config_file_and_agents_directory(self) -> None:
         specs = install.plan_installs(install.parse_args(["--opencode-only"]))
 
-        self.assertEqual(["OpenCode agents", "OpenCode config"], [spec.label for spec in specs])
+        self.assertEqual(
+            ["OpenCode agents", "OpenCode config", "OpenCode TUI"], [spec.label for spec in specs]
+        )
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "agents", specs[0].target)
         self.assertEqual(install.DIRECTORY_LINK_STRATEGY, specs[0].strategy)
         self.assertEqual(install.DEFAULT_OPENCODE_HOME / "opencode.json", specs[1].target)
         self.assertEqual(install.FILE_LINK_STRATEGY, specs[1].strategy)
+        self.assertEqual(install.DEFAULT_OPENCODE_HOME / "tui.json", specs[2].target)
+
+    def test_opencode_tui_disables_tabs_without_replacing_local_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
+            install, "DEFAULT_OPENCODE_HOME", Path(temp_dir)
+        ), mock.patch.object(install, "ccline_binary", side_effect=AssertionError):
+            args = install.parse_args(["--opencode-only", "--dry-run"])
+            spec = next(s for s in install.plan_installs(args) if s.label == "OpenCode TUI")
+            self.assertTrue(install.install_spec(spec, args)[1])
+            self.assertFalse(spec.target.exists())
+            args.dry_run = False
+            self.assertTrue(install.install_spec(spec, args)[1])
+            self.assertEqual({"tabs": {"mode": "off"}}, json.loads(spec.target.read_text()))
+
+            spec.target.write_text('{"scroll_speed": 2, "tabs": {"scope": "cwd"}}')
+            self.assertTrue(install.install_spec(spec, args)[1])
+            self.assertEqual(
+                {"scroll_speed": 2, "tabs": {"scope": "cwd", "mode": "off"}},
+                json.loads(spec.target.read_text()),
+            )
+            self.assertTrue(install.install_spec(spec, args)[0].startswith("OK"))
+            local = '{"tabs": {"mode": "on"}}'
+            spec.target.write_text(local)
+            message, success = install.install_spec(spec, args)
+            self.assertFalse(success)
+            self.assertIn("tabs.mode", message)
+            self.assertEqual(local, spec.target.read_text())
 
     def test_general_install_includes_opencode(self) -> None:
         specs = install.plan_installs(install.parse_args(["--profile", "general"]))
@@ -731,6 +760,7 @@ class InstallTest(unittest.TestCase):
 
         self.assertIn("OpenCode agents", labels)
         self.assertIn("OpenCode config", labels)
+        self.assertIn("OpenCode TUI", labels)
 
     def test_codex_only_excludes_opencode(self) -> None:
         specs = install.plan_installs(install.parse_args(["--profile", "general", "--codex-only"]))
